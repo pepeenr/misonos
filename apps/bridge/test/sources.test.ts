@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "../src/store/index.js";
-import { isKnownSource, listSourceSettings, listSources, readDisabledSources, setSourceEnabled } from "../src/sources.js";
+import { isKnownSource, listSourceSettings, listSources, readDisabledSources, setSourceEnabled, speakerArtUrl } from "../src/sources.js";
 
 // Every source answers /info except Navidrome, which (like an unconfigured
 // Navidrome) returns 503. /info hits are recorded to prove disabled sources
@@ -73,5 +73,23 @@ describe("source toggles", () => {
     ]);
     expect(settings.find((source) => source.id === "phish-in")).toMatchObject({ enabled: false, available: true, name: "Source 4320" });
     expect(settings.find((source) => source.id === "navidrome")).toEqual({ id: "navidrome", name: "Navidrome", enabled: true, available: false });
+  });
+});
+
+describe("speakerArtUrl", () => {
+  const bridge = "http://192.168.1.20:4317";
+
+  it("routes loopback art through the bridge, which the speaker can reach", () => {
+    const art = "http://127.0.0.1:4325/art?id=al-1&size=300";
+    expect(speakerArtUrl(art, bridge)).toBe(`${bridge}/api/art?u=${encodeURIComponent(art)}`);
+    expect(speakerArtUrl("http://localhost:4325/art?id=1", bridge)).toContain(`${bridge}/api/art?u=`);
+    expect(speakerArtUrl("http://[::1]:4325/art?id=1", bridge)).toContain(`${bridge}/api/art?u=`);
+  });
+
+  it("leaves reachable art alone", () => {
+    expect(speakerArtUrl("http://192.168.1.20:4325/art?id=al-1", bridge)).toBe("http://192.168.1.20:4325/art?id=al-1");
+    expect(speakerArtUrl("https://i.ytimg.com/vi/x/hq.jpg", bridge)).toBe("https://i.ytimg.com/vi/x/hq.jpg");
+    expect(speakerArtUrl(undefined, bridge)).toBeUndefined();
+    expect(speakerArtUrl("/api/art?artist=x", bridge)).toBe("/api/art?artist=x");
   });
 });

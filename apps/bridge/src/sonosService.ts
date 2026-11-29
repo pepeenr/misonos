@@ -16,7 +16,8 @@ import {
   sourceAuthSetCookies,
   sourceAuthStatus,
   sourcePin,
-  sourceSubscriptions
+  sourceSubscriptions,
+  speakerArtUrl
 } from "./sources.js";
 import {
   defaultSpotifyToken,
@@ -1128,12 +1129,14 @@ export class SonosService {
     // so on S2 we route those sources through the stream proxy like every other
     // source: full metadata in Now Playing, and no registration required.
     const coordinatorIsS2 = coordinator.swGen === 2;
-    const queueItems = tracks.map((track, index) => {
-      if (spotify && isSpotifyUri(track.url)) return spotifyQueueItem(track, spotify);
+    const bridgeBase = `http://${bridgeHost}:${this.config.port}`;
+    const queueItems = tracks.map((rawTrack, index) => {
+      if (spotify && isSpotifyUri(rawTrack.url)) return spotifyQueueItem(rawTrack, spotify);
       const ref = refs[index];
+      const track = { ...rawTrack, albumArtUri: speakerArtUrl(rawTrack.albumArtUri, bridgeBase) };
       const ext = extensionForMime(track.mimeType);
       const titleSlug = urlSafeSlug(track.title);
-      const proxyUrl = `http://${bridgeHost}:${this.config.port}/api/stream/${encodeURIComponent(ref.sourceId)}/${encodeURIComponent(ref.trackId)}/${titleSlug}${ext}`;
+      const proxyUrl = `${bridgeBase}/api/stream/${encodeURIComponent(ref.sourceId)}/${encodeURIComponent(ref.trackId)}/${titleSlug}${ext}`;
       // For sources registered as a Sonos SMAPI custom service (sid 240 by
       // default), use an x-sonos-http URI so Sonos calls our SMAPI endpoint
       // for the actual URL + metadata. Required for non-mp3 streams
