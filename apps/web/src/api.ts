@@ -2,6 +2,7 @@ import type { Alarm, AlarmInput, BridgeEvent, BridgeSnapshot, BrowseResult, Cust
 import { noteBridgeFailure } from "./accessSession.js";
 import { apiUrl } from "./servers.js";
 import type { SongRadioResult, SongRadioSeed } from "./songRadio.js";
+import { noteServerTime } from "./serverClock.js";
 
 export interface AddPlaylistItemInput {
   id: string;
@@ -40,6 +41,10 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs?: number):
     if (error instanceof TypeError) noteBridgeFailure();
     throw error;
   }
+  // The bridge's clock, for counting on a playing song's position (see serverClock.ts).
+  // Unreadable cross-origin, where the event stream's stamps cover it.
+  const sentAt = response.headers.get("date");
+  if (sentAt) noteServerTime(Date.parse(sentAt));
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.error ?? `Request failed: ${response.status}`);
@@ -316,7 +321,10 @@ export function subscribeBridgeEvents(onEvent: (event: BridgeEvent) => void, onE
   // The bridge's own "error" messages share the name of the stream's connection-error
   // event, which carries no data, so only parse events that have some.
   const handler = (message: MessageEvent<string>) => {
-    if (typeof message.data === "string") onEvent(JSON.parse(message.data) as BridgeEvent);
+    if (typeof message.data !== "string") return;
+    const event = JSON.parse(message.data) as BridgeEvent;
+    if (event.at) noteServerTime(Date.parse(event.at));
+    onEvent(event);
   };
   source.addEventListener("snapshot", handler as EventListener);
   source.addEventListener("now-playing", handler as EventListener);

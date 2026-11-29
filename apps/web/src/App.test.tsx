@@ -5,6 +5,7 @@ import { App } from "./App.js";
 import { DialogProvider } from "./dialogs.js";
 import { FavoritesProvider } from "./favorites.js";
 import { LocalPlayerProvider } from "./localPlayer.js";
+import { resetServerClock } from "./serverClock.js";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -54,6 +55,7 @@ describe("App", () => {
     vi.unstubAllGlobals();
     // The screen lives in the URL (#settings, #music): start every test on Playing.
     window.history.replaceState(null, "", "/");
+    resetServerClock();
   });
 
   it("keeps the song in reach on Music, and goes back to Playing from it", async () => {
@@ -78,6 +80,27 @@ describe("App", () => {
     expect(await screen.findByText(/^(Mint|Amber|Sky|Coral|Lilac|Lime|Pink|Olive)$/)).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Song" })).toBeInTheDocument();
     expect(await screen.findByRole("slider", { name: "Playback progress (drag to seek)" })).toBeInTheDocument();
+  });
+
+  it("counts a playing song on by the bridge's clock, not this device's", async () => {
+    // This device's clock runs 28 s ahead of the bridge's. The bridge read the position
+    // just now, by its own clock, so the song is at 1:07, not 1:35.
+    const bridgeNow = () => new Date(Date.now() - 28_000);
+    const fetchMock = vi.mocked(fetch);
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      const sentAt = bridgeNow();
+      if (url.endsWith("/now-playing")) {
+        return json({ groupId: "g1", state: "PLAYING", title: "Song", position: "0:01:07", duration: "0:04:04", updatedAt: sentAt.toISOString() }, sentAt);
+      }
+      const response = await answer(input, init);
+      return json(await response.json(), sentAt);
+    });
+    render(<DialogProvider><FavoritesProvider><LocalPlayerProvider><App /></LocalPlayerProvider></FavoritesProvider></DialogProvider>);
+    expect(await screen.findByRole("heading", { name: "Song" })).toBeInTheDocument();
+    expect(await screen.findByText("1:07")).toBeInTheDocument();
+    expect(screen.queryByText("1:35")).not.toBeInTheDocument();
   });
 
   it("collapses the queue, and plays a Navidrome playlist from Library's grid by click or key", async () => {
@@ -676,9 +699,9 @@ function stubSettingsFetch(zones: unknown[], group: unknown, disabled: Set<strin
   }));
 }
 
-function json(value: unknown): Response {
+function json(value: unknown, sentAt?: Date): Response {
   return new Response(JSON.stringify(value), {
     status: 200,
-    headers: { "Content-Type": "application/json" }
+    headers: { "Content-Type": "application/json", ...(sentAt ? { Date: sentAt.toUTCString() } : {}) }
   });
 }
