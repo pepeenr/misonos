@@ -129,8 +129,6 @@ services:
       MISONOS_NAVIDROME_PASSWORD: "${MISONOS_NAVIDROME_PASSWORD:-}"
       # A login saved from Settings (salt + token, not the password) persists here.
       MISONOS_NAVIDROME_LOGIN_PATH: "/data/navidrome-login.json"
-      # Speakers load cover art from this service directly, so advertise the LAN IP.
-      MISONOS_NAVIDROME_PUBLIC_URL: "http://${MISONOS_LAN_IP}:4325"
     volumes:
       - ./data:/data
 
