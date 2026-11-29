@@ -1,12 +1,17 @@
 # Serves the built PWA and reverse-proxies the bridge API on a single origin,
 # preserving the same-origin /api/* model the web app expects.
-:6173 {
+{
+	# Test deploy: the live copy owns the admin port (2019) on this host.
+	admin off
+}
+
+:7173 {
 	encode gzip
 	root * /srv
 
 	handle /api/* {
 		# flush_interval -1 disables buffering so SSE (/api/events) streams live.
-		reverse_proxy 127.0.0.1:4317 {
+		reverse_proxy 127.0.0.1:5317 {
 			flush_interval -1
 		}
 	}
