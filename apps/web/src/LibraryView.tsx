@@ -184,7 +184,7 @@ export function LibraryView({ groups, selectedGroupId, onSelectGroup, showGroupP
   };
 
   const deletePlaylist = async (playlist: Playlist) => {
-    const ok = await dialogs.confirm({ message: `Delete playlist “${playlist.name}”?`, confirmLabel: "Delete" });
+    const ok = await dialogs.confirm({ message: `Delete playlist “${playlist.name}”?`, confirmLabel: "Delete", tone: "danger" });
     if (!ok) return;
     await bridgeApi.deletePlaylist(playlist.id);
     await refresh();
@@ -269,7 +269,7 @@ export function LibraryView({ groups, selectedGroupId, onSelectGroup, showGroupP
   };
 
   const clearRecentlyPlayed = async () => {
-    const ok = await dialogs.confirm({ message: "Clear all recently played?", confirmLabel: "Clear" });
+    const ok = await dialogs.confirm({ message: "Clear all recently played?", confirmLabel: "Clear", tone: "danger" });
     if (!ok) return;
     await bridgeApi.clearRecentlyPlayed();
     await refreshRecentlyPlayed();

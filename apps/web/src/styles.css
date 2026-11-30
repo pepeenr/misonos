@@ -3263,32 +3263,151 @@ small {
   color: #aeb4ad;
 }
 
-.confirm-modal {
-  max-width: 360px;
+/* Confirm / prompt dialogs: a short card with the question on top and two equal
+   buttons below. Removals ("danger") get a trash badge and a red confirm button. */
+.eq-modal.confirm-modal {
+  width: min(360px, 100%);
   display: grid;
-  gap: 16px;
+  gap: 20px;
+  padding: 22px 20px 18px;
+  border-color: rgba(242, 240, 232, 0.12);
+  border-radius: 16px;
+  background:
+    linear-gradient(180deg, rgba(145, 211, 196, 0.06), transparent 70%),
+    #1c2120;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.25);
+  animation: confirm-modal-in 0.16s ease-out;
+}
+
+.eq-modal.confirm-modal.danger {
+  background:
+    linear-gradient(180deg, rgba(240, 109, 102, 0.07), transparent 70%),
+    #1c2120;
+}
+
+.confirm-modal-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.confirm-modal-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: #ff8a80;
+  background: rgba(240, 109, 102, 0.14);
+  border: 1px solid rgba(240, 109, 102, 0.28);
+}
+
+.confirm-modal-text {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.confirm-modal-title,
+.confirm-modal-message.lead {
+  margin: 0;
+  color: #f2f0e8;
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.3;
 }
 
 .confirm-modal-message {
   margin: 0;
-  font-size: 0.95rem;
+  color: #aeb4ad;
+  font-size: 0.9rem;
+  line-height: 1.45;
 }
 
 .confirm-modal-input {
   width: 100%;
   box-sizing: border-box;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(242, 240, 232, 0.18);
-  border-radius: 6px;
+  height: 42px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(242, 240, 232, 0.16);
+  border-radius: 10px;
   color: #f2f0e8;
-  padding: 9px 11px;
+  padding: 0 12px;
   font: inherit;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.confirm-modal-input:focus {
+  border-color: rgba(145, 211, 196, 0.6);
+  box-shadow: 0 0 0 3px rgba(145, 211, 196, 0.15);
 }
 
 .confirm-modal-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.confirm-modal-button {
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(242, 240, 232, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f2f0e8;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.confirm-modal-button.cancel:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(242, 240, 232, 0.24);
+}
+
+.confirm-modal-button.confirm {
+  border-color: transparent;
+  background: #91d3c4;
+  color: #10201c;
+}
+
+.confirm-modal-button.confirm:hover {
+  background: #a6ded1;
+}
+
+.confirm-modal.danger .confirm-modal-button.confirm {
+  background: #e5625b;
+  color: #fff;
+}
+
+.confirm-modal.danger .confirm-modal-button.confirm:hover {
+  background: #ef736c;
+}
+
+.confirm-modal-button:focus-visible {
+  outline: 2px solid #91d3c4;
+  outline-offset: 2px;
+}
+
+.confirm-modal.danger .confirm-modal-button.confirm:focus-visible {
+  outline-color: #ff8a80;
+}
+
+@keyframes confirm-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq-modal.confirm-modal {
+    animation: none;
+  }
 }
 
 .pref-select {
@@ -3489,6 +3608,12 @@ small {
   justify-content: center;
   padding: 16px;
   background: rgba(0, 0, 0, 0.55);
+}
+
+/* Behind a confirm, the page blurs a little so the question stands out. */
+.eq-modal-backdrop:has(> .confirm-modal) {
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
 }
 
 .eq-modal {
