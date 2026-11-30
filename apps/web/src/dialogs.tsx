@@ -1,10 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Trash2 } from "lucide-react";
 
 interface ConfirmOptions {
   message: string;
   title?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** "danger" for removing things: a red confirm button and a trash badge. */
+  tone?: "danger";
 }
 
 interface PromptOptions {
@@ -114,18 +117,22 @@ export function DialogProvider({ children }: { children: ReactNode }) {
           {dialog.kind === "confirm" ? (
             <div
               ref={(element) => { containerRef.current = element; }}
-              className="eq-modal confirm-modal"
+              className={dialog.options.tone === "danger" ? "eq-modal confirm-modal danger" : "eq-modal confirm-modal"}
               role="dialog"
               aria-modal="true"
-              aria-label={dialog.options.title ?? "Confirm"}
+              aria-label={dialog.options.title ?? dialog.options.message}
               onClick={(event) => event.stopPropagation()}
               onKeyDown={onKeyDown}
             >
-              {dialog.options.title ? <h2 className="eq-modal-title">{dialog.options.title}</h2> : null}
-              <p className="confirm-modal-message">{dialog.options.message}</p>
+              <div className="confirm-modal-body">
+                {dialog.options.tone === "danger" ? (
+                  <span className="confirm-modal-icon" aria-hidden="true"><Trash2 size={18} /></span>
+                ) : null}
+                <DialogText title={dialog.options.title} message={dialog.options.message} />
+              </div>
               <div className="confirm-modal-actions">
-                <button type="button" className="secondary" onClick={() => closeConfirm(false)}>{dialog.options.cancelLabel ?? "Cancel"}</button>
-                <button ref={confirmButtonRef} type="button" onClick={() => closeConfirm(true)}>{dialog.options.confirmLabel ?? "Confirm"}</button>
+                <button type="button" className="confirm-modal-button cancel" onClick={() => closeConfirm(false)}>{dialog.options.cancelLabel ?? "Cancel"}</button>
+                <button ref={confirmButtonRef} type="button" className="confirm-modal-button confirm" onClick={() => closeConfirm(true)}>{dialog.options.confirmLabel ?? "Confirm"}</button>
               </div>
             </div>
           ) : (
@@ -139,8 +146,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
               onKeyDown={onKeyDown}
               onSubmit={(event) => { event.preventDefault(); closePrompt(promptValue); }}
             >
-              {dialog.options.title ? <h2 className="eq-modal-title">{dialog.options.title}</h2> : null}
-              <p className="confirm-modal-message">{dialog.options.message}</p>
+              <DialogText title={dialog.options.title} message={dialog.options.message} />
               <input
                 ref={inputRef}
                 className="confirm-modal-input"
@@ -149,14 +155,24 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                 onChange={(event) => setPromptValue(event.target.value)}
               />
               <div className="confirm-modal-actions">
-                <button type="button" className="secondary" onClick={() => closePrompt(null)}>Cancel</button>
-                <button type="submit">{dialog.options.confirmLabel ?? "OK"}</button>
+                <button type="button" className="confirm-modal-button cancel" onClick={() => closePrompt(null)}>Cancel</button>
+                <button type="submit" className="confirm-modal-button confirm">{dialog.options.confirmLabel ?? "OK"}</button>
               </div>
             </form>
           )}
         </div>
       ) : null}
     </DialogContext.Provider>
+  );
+}
+
+// A title with the message under it, or the message alone as the heading.
+function DialogText({ title, message }: { title?: string; message: string }) {
+  return (
+    <div className="confirm-modal-text">
+      {title ? <h2 className="confirm-modal-title">{title}</h2> : null}
+      <p className={title ? "confirm-modal-message" : "confirm-modal-message lead"}>{message}</p>
+    </div>
   );
 }
 

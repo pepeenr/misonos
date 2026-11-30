@@ -609,7 +609,7 @@ export function App() {
 
   const saveQueueAsPlaylist = async () => {
     if (!selectedGroup) return;
-    const name = (await dialogs.prompt({ message: "Save current queue as playlist:", placeholder: "Playlist name", confirmLabel: "Save" }))?.trim();
+    const name = (await dialogs.prompt({ message: "Save the queue as a playlist", placeholder: "Playlist name", confirmLabel: "Save" }))?.trim();
     if (!name) return;
     try {
       const result = await bridgeApi.savePlaylistFromQueue(name, selectedGroup.id);
@@ -621,7 +621,15 @@ export function App() {
   };
 
   const clearQueueItems = async () => {
-    if (!(await dialogs.confirm({ message: "Clear the queue?", confirmLabel: "Clear" }))) return;
+    const count = effectiveQueue.length;
+    const place = localMode ? "this device" : selectedGroupOption?.name ?? "this room";
+    const confirmed = await dialogs.confirm({
+      title: "Clear the queue?",
+      message: `${count === 1 ? "The song" : `All ${count} songs`} will be removed from ${place}.`,
+      confirmLabel: "Clear",
+      tone: "danger"
+    });
+    if (!confirmed) return;
     if (localMode) { localPlayer.stop(); return; }
     if (!selectedGroup) return;
     try {

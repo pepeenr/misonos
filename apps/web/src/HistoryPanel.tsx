@@ -155,7 +155,7 @@ export function HistoryPanel({ groupId, localMode, collapsed, onToggleCollapsed,
   };
 
   const clear = async () => {
-    if (!(await dialogs.confirm({ message: "Clear the history of every room?", confirmLabel: "Clear" }))) return;
+    if (!(await dialogs.confirm({ message: "Clear the history of every room?", confirmLabel: "Clear", tone: "danger" }))) return;
     try {
       await bridgeApi.clearPlayHistory();
       setEntries([]);
