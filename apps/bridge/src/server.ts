@@ -365,12 +365,10 @@ export function createServer(service: SonosService, config: BridgeConfig, store:
       return json(response, snapshot);
     }
 
-    const joinAllMatch = url.pathname.match(/^\/api\/groups\/([^/]+)\/join-all$/);
-    if (request.method === "POST" && joinAllMatch) {
-      const snapshot = await service.joinAllZonesToGroup(decodeURIComponent(joinAllMatch[1]));
-      await ensureSonosSubscriptions(snapshot);
-      sendEvent({ type: "snapshot", payload: snapshot, at: new Date().toISOString() });
-      return json(response, snapshot);
+    // "Mirror to all rooms": the other rooms play the same, each on its own.
+    const mirrorMatch = url.pathname.match(/^\/api\/groups\/([^/]+)\/mirror$/);
+    if (request.method === "POST" && mirrorMatch) {
+      return json(response, await service.mirrorPlayback(decodeURIComponent(mirrorMatch[1])));
     }
 
     const promoteZoneMatch = url.pathname.match(/^\/api\/zones\/([^/]+)\/promote$/);

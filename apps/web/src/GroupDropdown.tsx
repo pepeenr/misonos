@@ -13,9 +13,9 @@ interface GroupDropdownProps {
   playback?: Record<string, PlaybackState>;
   onTogglePlay?: (groupId: string, playing: boolean) => void;
   onPauseAll?: () => void;
-  /** Every other room joins the selected one, to play what it plays. Absent on "This device". */
+  /** Every other room plays a copy of what the selected one plays, on its own. Absent on "This device". */
   onMirrorAll?: () => void;
-  /** The rooms that mirroring would add; none when every room already plays together. */
+  /** The rooms (by group) that would get the copy; none when every room is in the selected group. */
   mirrorTargets?: string[];
   onOpen?: () => void;
 }
@@ -147,7 +147,9 @@ export function GroupDropdown({ options, selectedId, selectedOption, onSelect, o
                   <small>
                     {mirrorTargets.length === 0
                       ? "Every room already plays together"
-                      : `${mirrorTargets.join(", ")} ${mirrorTargets.length === 1 ? "joins" : "join"} ${selectedOption?.zoneList || "this room"}`}
+                      : mirrorTargets.length === 1
+                        ? `${mirrorTargets[0]} plays it too, on its own`
+                        : `${mirrorTargets.join(", ")} play it too, each on its own`}
                   </small>
                 </span>
               </button>
