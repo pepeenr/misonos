@@ -1,4 +1,4 @@
-import type { Alarm, AlarmInput, BridgeEvent, BridgeSnapshot, BrowseResult, CustomServicePresetView, EqPayload, EqPreset, EqState, Favorite, MusicServiceDiscovery, NowPlaying, PlaybackMode, PlayHistoryEntry, Playlist, PlaylistItem, Preference, QueueItem, RecentlyPlayedItem, RecentlyViewedItem, RecentQueue, RegisterCustomServiceResult, RepeatMode, SonosAccountsResponse, SonosDeviceInfo, SonosGroup, SonosZone, SourceBrowseResponse, SourceDescriptor, SourceItemKind, SourceLoginStatus, SourceSetting, SpotifyAccountsView, SpotifyAuthStatus, SpotifyClientStatus, TransportAction, VolumePayload, VolumeState, YouTubeImportJob, YouTubeImportStatus, YouTubeLinkPreview } from "@misonos/sonos-protocol";
+import type { Alarm, AlarmInput, BridgeEvent, BridgeSnapshot, BrowseResult, CustomServicePresetView, EqPayload, EqPreset, EqState, Favorite, MirrorResult, MusicServiceDiscovery, NowPlaying, PlaybackMode, PlayHistoryEntry, Playlist, PlaylistItem, Preference, QueueItem, RecentlyPlayedItem, RecentlyViewedItem, RecentQueue, RegisterCustomServiceResult, RepeatMode, SonosAccountsResponse, SonosDeviceInfo, SonosGroup, SonosZone, SourceBrowseResponse, SourceDescriptor, SourceItemKind, SourceLoginStatus, SourceSetting, SpotifyAccountsView, SpotifyAuthStatus, SpotifyClientStatus, TransportAction, VolumePayload, VolumeState, YouTubeImportJob, YouTubeImportStatus, YouTubeLinkPreview } from "@misonos/sonos-protocol";
 import { noteBridgeFailure } from "./accessSession.js";
 import { apiUrl } from "./servers.js";
 import type { SongRadioResult, SongRadioSeed } from "./songRadio.js";
@@ -95,12 +95,9 @@ export const bridgeApi = {
       method: "POST",
       body: "{}"
     }),
-  // Every other room joins the group, so all of them play what it plays.
-  joinAllZonesToGroup: (groupId: string) =>
-    request<BridgeSnapshot>(`/api/groups/${encodeURIComponent(groupId)}/join-all`, {
-      method: "POST",
-      body: "{}"
-    }),
+  // Every other group plays what this one plays, each on its own (nothing is grouped).
+  mirrorPlayback: (groupId: string) =>
+    request<MirrorResult>(`/api/groups/${encodeURIComponent(groupId)}/mirror`, { method: "POST", body: "{}" }),
   promoteZoneToCoordinator: (zoneId: string) =>
     request<BridgeSnapshot>(`/api/zones/${encodeURIComponent(zoneId)}/promote`, {
       method: "POST",

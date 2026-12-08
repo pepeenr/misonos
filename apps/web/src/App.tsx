@@ -890,34 +890,28 @@ export function App() {
   const selectedGroupOption = groupOptions.find((option) => option.id === (selectedGroupId || selectedGroup?.id)) ?? groupOptions[0];
   const targetPlayback = { ...groupPlayback, [LOCAL_DEVICE_ID]: (localPlayer.playing ? "PLAYING" : "PAUSED_PLAYBACK") as PlaybackState };
 
-  // "Mirror to all rooms" in the room menu: every other room joins the selected room's
-  // group, so they all play what it plays, in sync. "This device" isn't a room: it's
-  // never a target, and there's nothing to mirror while it's the one selected.
-  const selectedDisplayGroup = selectedGroup ? displayGroups.find((group) => group.id === selectedGroup.id) : undefined;
-  const mirrorTargets = selectedDisplayGroup
-    ? householdZones.filter((zone) => !selectedDisplayGroup.zones.some((member) => member.id === zone.id))
+  // "Mirror to all rooms" in the room menu: every other group gets a copy of what the
+  // selected room plays, each on its own, so rooms keep their own volume and controls.
+  // "This device" isn't a room: it's never a target, and there's nothing to mirror
+  // while it's the one selected.
+  const mirrorTargets = selectedGroup && !isOptimisticGroupId(selectedGroup.id)
+    ? groupOptions.filter((option) => !option.device && option.id !== selectedGroup.id).map((option) => option.zoneList)
     : [];
   const mirrorToAllRooms = async () => {
-    if (!selectedGroup || isOptimisticGroupId(selectedGroup.id) || mirrorTargets.length === 0) return;
+    if (!selectedGroup || mirrorTargets.length === 0) return;
     const source = selectedGroupOption?.zoneList || selectedGroup.coordinatorName;
-    const targets = mirrorTargets;
-    // Show the rooms joined at once; the bridge's answer (a few seconds) replaces this.
-    const edits: PendingGroupEdit[] = targets.map((zone) => ({ id: randomEditId(), type: "join", zoneId: zone.id, groupId: selectedGroup.id }));
-    setPendingGroupEdits((current) => [...current, ...edits]);
+    notify(`Copying ${source}'s music to ${mirrorTargets.join(", ")}…`);
     try {
-      const snapshot = await bridgeApi.joinAllZonesToGroup(selectedGroup.id);
-      applySnapshot(snapshot);
-      // Joining can give the group a new id; stay on it.
-      const mirrored = snapshot.groups.find((group) => group.coordinatorId === selectedGroup.coordinatorId);
-      if (mirrored) setSelectedGroupId(mirrored.id);
-      const left = targets.filter((zone) => !mirrored?.zones.some((member) => member.uuid === zone.uuid));
-      if (left.length > 0) notify(`Couldn't add ${left.map((zone) => zone.name).join(", ")} to ${source}.`, false);
-      else notify(`Every room now plays what ${source} plays.`);
+      const result = await bridgeApi.mirrorPlayback(selectedGroup.id);
+      if (result.failed.length > 0) {
+        notify(`${result.failed.map((entry) => `${entry.room}: ${entry.error}`).join("; ")}. ${result.mirrored.join(", ")} ${result.mirrored.length === 1 ? "plays" : "play"} it.`, false);
+      } else {
+        notify(`${result.mirrored.join(", ")} ${result.mirrored.length === 1 ? "plays" : "play"} what ${source} plays.`);
+      }
     } catch (error) {
       notifyError(error, "Couldn't mirror to the other rooms");
-    } finally {
-      setPendingGroupEdits((current) => current.filter((edit) => !edits.includes(edit)));
     }
+    void loadGroupPlayback(groups);
   };
   const primaryVolumeLabel = selectedGroup && selectedVisibleZones.length > 1
     ? `${selectedGroupOption?.name ?? "Group"} group`
@@ -1004,8 +998,8 @@ export function App() {
           playback={targetPlayback}
           onTogglePlay={(groupId, playing) => { if (groupId === LOCAL_DEVICE_ID) localPlayer.toggle(); else void toggleGroupPlayback(groupId, playing ? "pause" : "play"); }}
           onPauseAll={() => void pauseAllGroups()}
-          onMirrorAll={selectedDisplayGroup ? () => void mirrorToAllRooms() : undefined}
-          mirrorTargets={mirrorTargets.map((zone) => zone.name)}
+          onMirrorAll={selectedGroup ? () => void mirrorToAllRooms() : undefined}
+          mirrorTargets={mirrorTargets}
           onOpen={() => { if (groups.length > 0) void loadGroupPlayback(groups); }}
         />
         <div className="topbar-actions">

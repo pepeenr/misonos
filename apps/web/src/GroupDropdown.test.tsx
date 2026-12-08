@@ -10,12 +10,12 @@ const DEVICE: GroupOption = { id: "local-device", key: "local-device", name: "Th
 const openMenu = () => fireEvent.click(screen.getByRole("button", { name: /Office|This device/ }));
 
 describe("GroupDropdown mirror", () => {
-  it("mirrors the selected room to the others, naming who joins", () => {
+  it("mirrors the selected room to the others, naming who gets it", () => {
     const onMirrorAll = vi.fn();
     render(<GroupDropdown options={[OFFICE, LIVING, DEVICE]} selectedId={OFFICE.id} selectedOption={OFFICE} onSelect={vi.fn()} onMirrorAll={onMirrorAll} mirrorTargets={["Living Room"]} />);
     openMenu();
     const mirror = screen.getByRole("button", { name: /Mirror to all rooms/ });
-    expect(mirror).toHaveTextContent("Living Room joins Office");
+    expect(mirror).toHaveTextContent("Living Room plays it too, on its own");
     fireEvent.click(mirror);
     expect(onMirrorAll).toHaveBeenCalledOnce();
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();

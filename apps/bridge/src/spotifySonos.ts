@@ -162,6 +162,11 @@ export function queuedItemOnAccount(item: QueuedItem, account: SpotifyAccountRef
   return { uri: item.uri, metadata: didlOf(item.xml), spotify: false };
 }
 
+/** The queue entry that plays `item` again, as it is (on another speaker, say). */
+export function queuedItemAsIs(item: QueuedItem): { uri: string; metadata: string } {
+  return { uri: item.uri, metadata: didlOf(item.xml) };
+}
+
 // An <item> from the queue listing as metadata to queue again: its queue ids ("Q:0/7")
 // mean nothing outside the queue.
 function didlOf(itemXml: string): string {
