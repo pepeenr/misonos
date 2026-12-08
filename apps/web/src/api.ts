@@ -95,6 +95,12 @@ export const bridgeApi = {
       method: "POST",
       body: "{}"
     }),
+  // Every other room joins the group, so all of them play what it plays.
+  joinAllZonesToGroup: (groupId: string) =>
+    request<BridgeSnapshot>(`/api/groups/${encodeURIComponent(groupId)}/join-all`, {
+      method: "POST",
+      body: "{}"
+    }),
   promoteZoneToCoordinator: (zoneId: string) =>
     request<BridgeSnapshot>(`/api/zones/${encodeURIComponent(zoneId)}/promote`, {
       method: "POST",
