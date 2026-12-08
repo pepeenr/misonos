@@ -365,6 +365,14 @@ export function createServer(service: SonosService, config: BridgeConfig, store:
       return json(response, snapshot);
     }
 
+    const joinAllMatch = url.pathname.match(/^\/api\/groups\/([^/]+)\/join-all$/);
+    if (request.method === "POST" && joinAllMatch) {
+      const snapshot = await service.joinAllZonesToGroup(decodeURIComponent(joinAllMatch[1]));
+      await ensureSonosSubscriptions(snapshot);
+      sendEvent({ type: "snapshot", payload: snapshot, at: new Date().toISOString() });
+      return json(response, snapshot);
+    }
+
     const promoteZoneMatch = url.pathname.match(/^\/api\/zones\/([^/]+)\/promote$/);
     if (request.method === "POST" && promoteZoneMatch) {
       const snapshot = await service.promoteZoneToCoordinator(decodeURIComponent(promoteZoneMatch[1]));

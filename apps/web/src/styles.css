@@ -197,6 +197,8 @@ button {
   right: 0;
   z-index: 70;
   display: grid;
+  /* A long room list cuts off with an ellipsis instead of widening the menu. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   list-style: none;
   padding: 6px;

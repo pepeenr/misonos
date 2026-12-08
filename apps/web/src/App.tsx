@@ -889,6 +889,36 @@ export function App() {
   const groupOptions = [...buildGroupOptions(displayGroups, groupColors), DEVICE_OPTION];
   const selectedGroupOption = groupOptions.find((option) => option.id === (selectedGroupId || selectedGroup?.id)) ?? groupOptions[0];
   const targetPlayback = { ...groupPlayback, [LOCAL_DEVICE_ID]: (localPlayer.playing ? "PLAYING" : "PAUSED_PLAYBACK") as PlaybackState };
+
+  // "Mirror to all rooms" in the room menu: every other room joins the selected room's
+  // group, so they all play what it plays, in sync. "This device" isn't a room: it's
+  // never a target, and there's nothing to mirror while it's the one selected.
+  const selectedDisplayGroup = selectedGroup ? displayGroups.find((group) => group.id === selectedGroup.id) : undefined;
+  const mirrorTargets = selectedDisplayGroup
+    ? householdZones.filter((zone) => !selectedDisplayGroup.zones.some((member) => member.id === zone.id))
+    : [];
+  const mirrorToAllRooms = async () => {
+    if (!selectedGroup || isOptimisticGroupId(selectedGroup.id) || mirrorTargets.length === 0) return;
+    const source = selectedGroupOption?.zoneList || selectedGroup.coordinatorName;
+    const targets = mirrorTargets;
+    // Show the rooms joined at once; the bridge's answer (a few seconds) replaces this.
+    const edits: PendingGroupEdit[] = targets.map((zone) => ({ id: randomEditId(), type: "join", zoneId: zone.id, groupId: selectedGroup.id }));
+    setPendingGroupEdits((current) => [...current, ...edits]);
+    try {
+      const snapshot = await bridgeApi.joinAllZonesToGroup(selectedGroup.id);
+      applySnapshot(snapshot);
+      // Joining can give the group a new id; stay on it.
+      const mirrored = snapshot.groups.find((group) => group.coordinatorId === selectedGroup.coordinatorId);
+      if (mirrored) setSelectedGroupId(mirrored.id);
+      const left = targets.filter((zone) => !mirrored?.zones.some((member) => member.uuid === zone.uuid));
+      if (left.length > 0) notify(`Couldn't add ${left.map((zone) => zone.name).join(", ")} to ${source}.`, false);
+      else notify(`Every room now plays what ${source} plays.`);
+    } catch (error) {
+      notifyError(error, "Couldn't mirror to the other rooms");
+    } finally {
+      setPendingGroupEdits((current) => current.filter((edit) => !edits.includes(edit)));
+    }
+  };
   const primaryVolumeLabel = selectedGroup && selectedVisibleZones.length > 1
     ? `${selectedGroupOption?.name ?? "Group"} group`
     : selectedPrimaryZone?.name ?? "Selected room";
@@ -974,6 +1004,8 @@ export function App() {
           playback={targetPlayback}
           onTogglePlay={(groupId, playing) => { if (groupId === LOCAL_DEVICE_ID) localPlayer.toggle(); else void toggleGroupPlayback(groupId, playing ? "pause" : "play"); }}
           onPauseAll={() => void pauseAllGroups()}
+          onMirrorAll={selectedDisplayGroup ? () => void mirrorToAllRooms() : undefined}
+          mirrorTargets={mirrorTargets.map((zone) => zone.name)}
           onOpen={() => { if (groups.length > 0) void loadGroupPlayback(groups); }}
         />
         <div className="topbar-actions">
@@ -4158,17 +4190,18 @@ function groupTopologyKey(group: SonosGroup): string {
 function applyPendingGroupEdits(groups: SonosGroup[], pendingEdits: PendingGroupEdit[]): SonosGroup[] {
   let nextGroups = cloneGroups(groups);
   for (const edit of pendingEdits) {
+    // A join whose group is already gone (a fresher topology gave it a new id) leaves the
+    // room where that topology has it, rather than hiding it until the edit clears.
+    const target = edit.type === "join" ? nextGroups.find((group) => group.id === edit.groupId) : undefined;
+    if (edit.type === "join" && !target) continue;
     const zone = removeZone(nextGroups, edit.zoneId);
     if (!zone) continue;
-    if (edit.type === "join") {
-      const target = nextGroups.find((group) => group.id === edit.groupId);
-      if (target) {
-        target.zones.push({
-          ...zone,
-          groupId: target.id,
-          coordinatorId: target.coordinatorId
-        });
-      }
+    if (target) {
+      target.zones.push({
+        ...zone,
+        groupId: target.id,
+        coordinatorId: target.coordinatorId
+      });
     } else {
       const groupId = optimisticGroupId(edit.id, zone.id);
       nextGroups.push({

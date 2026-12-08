@@ -707,6 +707,35 @@ export class SonosService {
     return this.discover();
   }
 
+  // "Mirror to all rooms": every room outside the group joins it, so the whole house
+  // plays what the group plays, in sync. A room joins through its visible member (its
+  // stereo partner and Sub follow it). One room failing doesn't stop the others; the
+  // caller sees who's still out in the snapshot. Only when none could join does it throw.
+  async joinAllZonesToGroup(groupId: string): Promise<BridgeSnapshot> {
+    const group = await this.requireGroup(groupId);
+    const coordinator = await this.requireZone(group.coordinatorId);
+    const others = [...this.zones.values()].filter((zone) =>
+      zone.visible && !group.zones.some((member) => member.uuid === zone.uuid)
+    );
+    if (others.length === 0) return this.snapshot();
+    const failures: unknown[] = [];
+    // One at a time: Sonos can refuse a topology change while another is still settling.
+    for (const zone of others) {
+      try {
+        await callSoap(zone.ipAddress, "AVTransport", "SetAVTransportURI", {
+          InstanceID: 0,
+          CurrentURI: `x-rincon:${coordinator.uuid}`,
+          CurrentURIMetaData: ""
+        });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length === others.length) throw failures[0];
+    await sleep(1200);
+    return this.discover();
+  }
+
   async promoteZoneToCoordinator(zoneId: string): Promise<BridgeSnapshot> {
     const zone = await this.requireZone(zoneId);
     if (!zone.groupId) throw new Error("Zone is not in a group");

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, ChevronDown, Pause, Play, Smartphone } from "lucide-react";
+import { AudioLines, Cast, ChevronDown, Pause, Play, Smartphone } from "lucide-react";
 import { IconCategoryPlus } from "@tabler/icons-react";
 import type { PlaybackState } from "@misonos/sonos-protocol";
 import { hexToRgba, type GroupOption } from "./groupPalette.js";
@@ -13,10 +13,14 @@ interface GroupDropdownProps {
   playback?: Record<string, PlaybackState>;
   onTogglePlay?: (groupId: string, playing: boolean) => void;
   onPauseAll?: () => void;
+  /** Every other room joins the selected one, to play what it plays. Absent on "This device". */
+  onMirrorAll?: () => void;
+  /** The rooms that mirroring would add; none when every room already plays together. */
+  mirrorTargets?: string[];
   onOpen?: () => void;
 }
 
-export function GroupDropdown({ options, selectedId, selectedOption, onSelect, onEditGroups, playback = {}, onTogglePlay, onPauseAll, onOpen }: GroupDropdownProps) {
+export function GroupDropdown({ options, selectedId, selectedOption, onSelect, onEditGroups, playback = {}, onTogglePlay, onPauseAll, onMirrorAll, mirrorTargets = [], onOpen }: GroupDropdownProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const anyPlaying = Object.values(playback).some((state) => state === "PLAYING");
@@ -115,7 +119,7 @@ export function GroupDropdown({ options, selectedId, selectedOption, onSelect, o
               </li>
             );
           })}
-          {onPauseAll || onEditGroups ? <li className="topbar-group-menu-separator" aria-hidden="true" /> : null}
+          {onPauseAll || onMirrorAll || onEditGroups ? <li className="topbar-group-menu-separator" aria-hidden="true" /> : null}
           {onPauseAll ? (
             <li>
               <button
@@ -126,6 +130,26 @@ export function GroupDropdown({ options, selectedId, selectedOption, onSelect, o
               >
                 <Pause size={16} aria-hidden="true" />
                 <span className="topbar-group-label"><strong>Pause all zones</strong></span>
+              </button>
+            </li>
+          ) : null}
+          {onMirrorAll ? (
+            <li>
+              <button
+                type="button"
+                className="topbar-group-menu-action"
+                disabled={mirrorTargets.length === 0}
+                onClick={() => { onMirrorAll(); setOpen(false); }}
+              >
+                <Cast size={16} aria-hidden="true" />
+                <span className="topbar-group-label">
+                  <strong>Mirror to all rooms</strong>
+                  <small>
+                    {mirrorTargets.length === 0
+                      ? "Every room already plays together"
+                      : `${mirrorTargets.join(", ")} ${mirrorTargets.length === 1 ? "joins" : "join"} ${selectedOption?.zoneList || "this room"}`}
+                  </small>
+                </span>
               </button>
             </li>
           ) : null}
