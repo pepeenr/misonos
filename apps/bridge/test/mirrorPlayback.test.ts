@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { SonosSoapError } from "../src/sonosSoap.js";
 import { SonosService } from "../src/sonosService.js";
+import { FakeQueueSpeaker } from "./fakeQueueSpeaker.js";
 
 const { callSoap, discoverSsdp } = vi.hoisted(() => ({ callSoap: vi.fn(), discoverSsdp: vi.fn() }));
 vi.mock("../src/ssdp.js", () => ({ discoverSsdp }));
@@ -54,6 +55,20 @@ describe("mirrorPlayback", () => {
   beforeEach(() => {
     callSoap.mockReset();
     discoverSsdp.mockReset();
+  });
+
+  it("starts a shuffled queue at the song the room plays, even in a room that shuffles already", async () => {
+    const den = new FakeQueueSpeaker("RINCON_A", ["s1", "s2", "s3", "s4"], { track: 2, mode: "SHUFFLE" });
+    const office = new FakeQueueSpeaker("RINCON_B", ["old1", "old2", "old3"], { mode: "SHUFFLE_NOREPEAT", state: "STOPPED" });
+    const fakes: Record<string, FakeQueueSpeaker> = { "10.0.0.30": den, "10.0.0.35": office };
+    callSoap.mockImplementation(async (ip: string, _service: string, action: string, args: Record<string, unknown>) => fakes[ip].handle(action, args));
+
+    await service([group(DEN), group(OFFICE, [OFFICE, LIVING])]).mirrorPlayback("RINCON_A:1");
+    expect(den.current).toBe("s3");
+    expect(office.current).toBe("s3");
+    expect(office.relTime).toBe("0:01:05");
+    expect(office.mode).toBe("SHUFFLE");
+    expect([...office.queue].sort()).toEqual(["s1", "s2", "s3", "s4"]);
   });
 
   it("copies the queue to every other group, each on its own, and starts it at the same song and second", async () => {

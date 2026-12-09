@@ -734,6 +734,7 @@ export class SonosService {
       throw new Error(`${roomsOf(group)} plays from Spotify Connect, AirPlay or the TV, which only grouping can share`);
     }
     const fromQueue = programOfUri(current) === "queue";
+    const sourceMode = parsePlayMode(settings.PlayMode);
     const entries = fromQueue ? (await this.queuedItems(ip)).map(queuedItemAsIs) : [];
     if (fromQueue && entries.length === 0) throw new Error(`The queue in ${roomsOf(group)} is empty`);
 
@@ -747,7 +748,9 @@ export class SonosService {
           await callSoap(to, "AVTransport", "RemoveAllTracksFromQueue", { InstanceID: 0 });
           await this.addQueueEntries(to, entries);
           await callSoap(to, "AVTransport", "SetAVTransportURI", { InstanceID: 0, CurrentURI: `x-rincon-queue:${coordinator.uuid}#0`, CurrentURIMetaData: "" });
-          if (settings.PlayMode) await callSoap(to, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: settings.PlayMode });
+          // Unshuffled for now, so the song number below counts in the order the songs
+          // went in (the source's order as it lists it, shuffled or not).
+          if (settings.PlayMode) await callSoap(to, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: toPlayMode(sourceMode.repeat, false) });
         } else {
           await callSoap(to, "AVTransport", "SetAVTransportURI", { InstanceID: 0, CurrentURI: current, CurrentURIMetaData: media.CurrentURIMetaData ?? "" });
         }
@@ -767,6 +770,8 @@ export class SonosService {
       if (fromQueue) {
         await callSoap(to, "AVTransport", "Seek", { InstanceID: 0, Unit: "TRACK_NR", Target: String(track) });
         if (at) await callSoap(to, "AVTransport", "Seek", { InstanceID: 0, Unit: "REL_TIME", Target: at }).catch(() => undefined);
+        // Shuffled again from the song it's on, like the source.
+        if (sourceMode.shuffle && settings.PlayMode) await callSoap(to, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: settings.PlayMode });
       }
       if (playing) await callSoap(to, "AVTransport", "Play", { InstanceID: 0, Speed: 1 });
     }));
@@ -1145,12 +1150,18 @@ export class SonosService {
    */
   async replaceUpcoming(groupId: string, refs: { sourceId: string; trackId: string }[]): Promise<NowPlaying> {
     if (refs.length === 0) throw new Error("No tracks to play");
-    const position = await this.queuePosition(groupId);
+    let position = await this.queuePosition(groupId);
     if (!position) return this.enqueueTrackRefs(refs, groupId, "replace");
     const group = await this.requireGroup(groupId);
     const coordinator = await this.requireZone(group.coordinatorId);
     // Look the songs up before anything leaves the queue, so a failed lookup changes nothing.
     const queueItems = await this.queueItemsFor(refs, coordinator);
+    // "After the song" means in the real order, so the shuffle goes off, and stays off:
+    // back on, it would mix the songs played before this one in with the radio.
+    if (await this.unshuffle(coordinator.ipAddress)) {
+      position = await this.queuePosition(groupId);
+      if (!position) return this.enqueueTrackRefs(refs, groupId, "replace");
+    }
     await this.archiveQueueBeforeReplace(groupId, coordinator.uuid, coordinator.ipAddress);
     const after = position.tracks - position.track;
     if (after > 0) {
@@ -1247,9 +1258,8 @@ export class SonosService {
     const coordinator = await this.requireZone(group.coordinatorId);
     const ip = coordinator.ipAddress;
     const moved = await this.guardSoap(coordinator.uuid, async () => {
-      const [media, position, transport] = await Promise.all([
+      const [media, transport] = await Promise.all([
         callSoap(ip, "AVTransport", "GetMediaInfo", { InstanceID: 0 }),
-        callSoap(ip, "AVTransport", "GetPositionInfo", { InstanceID: 0 }),
         callSoap(ip, "AVTransport", "GetTransportInfo", { InstanceID: 0 })
       ]);
       const playing = normalizePlaybackState(transport.CurrentTransportState) === "PLAYING";
@@ -1270,38 +1280,48 @@ export class SonosService {
       // Spotify Connect, the TV, line-in: not MiSonos's to move.
       if (programOfUri(current) !== "queue") return 0;
 
-      const items = await this.queuedItems(ip);
-      const entries = items.map((item) => queuedItemOnAccount(item, account));
-      const toMove = items.filter((item, index) => {
-        if (!entries[index].spotify) return false;
+      const songsToMove = (items: QueuedItem[]) => items.filter((item) => {
+        if (!isSonosSpotifyUri(item.uri)) return false;
         const on = spotifyAccountOfUri(item.uri);
         return !(on?.sid === account.sid && on.sn === account.sn);
       }).length;
-      if (toMove === 0) return 0;
+      let items = await this.queuedItems(ip);
+      if (songsToMove(items) === 0) return 0;
 
-      const count = items.length;
-      const track = Math.min(Math.max(1, numericPosition(position.Track) ?? 1), count);
-      const at = usableSeekTime(position.RelTime);
-      const seekTime = async () => {
-        if (at) await callSoap(ip, "AVTransport", "Seek", { InstanceID: 0, Unit: "REL_TIME", Target: at }).catch(() => undefined);
-      };
-      if (count * 2 <= QUEUE_MAX) {
-        // Without a gap: queue the moved copy after the queue, go on from the same song
-        // in it, then drop the old entries in front of it.
-        await this.addQueueEntries(ip, entries);
-        await callSoap(ip, "AVTransport", "Seek", { InstanceID: 0, Unit: "TRACK_NR", Target: String(count + track) });
-        await seekTime();
-        if (playing) await callSoap(ip, "AVTransport", "Play", { InstanceID: 0, Speed: 1 });
-        await callSoap(ip, "AVTransport", "RemoveTrackRangeFromQueue", { InstanceID: 0, UpdateID: 0, StartingIndex: 1, NumberOfTracks: count });
-      } else {
-        await callSoap(ip, "AVTransport", "RemoveAllTracksFromQueue", { InstanceID: 0 });
-        await this.addQueueEntries(ip, entries);
-        await callSoap(ip, "AVTransport", "SetAVTransportURI", { InstanceID: 0, CurrentURI: `x-rincon-queue:${coordinator.uuid}#0`, CurrentURIMetaData: "" });
-        await callSoap(ip, "AVTransport", "Seek", { InstanceID: 0, Unit: "TRACK_NR", Target: String(track) });
-        await seekTime();
-        if (playing) await callSoap(ip, "AVTransport", "Play", { InstanceID: 0, Speed: 1 });
+      // The copy goes after the queue in its real order, so the shuffle is off while it moves.
+      const shuffled = await this.unshuffle(ip);
+      try {
+        if (shuffled) items = await this.queuedItems(ip);
+        const toMove = songsToMove(items);
+        const entries = items.map((item) => queuedItemOnAccount(item, account));
+        const position = await callSoap(ip, "AVTransport", "GetPositionInfo", { InstanceID: 0 });
+        const count = items.length;
+        const track = Math.min(Math.max(1, numericPosition(position.Track) ?? 1), count);
+        const at = usableSeekTime(position.RelTime);
+        const seekTime = async () => {
+          if (at) await callSoap(ip, "AVTransport", "Seek", { InstanceID: 0, Unit: "REL_TIME", Target: at }).catch(() => undefined);
+        };
+        if (count * 2 <= QUEUE_MAX) {
+          // Without a gap: queue the moved copy after the queue, go on from the same song
+          // in it, then drop the old entries in front of it.
+          await this.addQueueEntries(ip, entries);
+          await callSoap(ip, "AVTransport", "Seek", { InstanceID: 0, Unit: "TRACK_NR", Target: String(count + track) });
+          await seekTime();
+          if (playing) await callSoap(ip, "AVTransport", "Play", { InstanceID: 0, Speed: 1 });
+          await callSoap(ip, "AVTransport", "RemoveTrackRangeFromQueue", { InstanceID: 0, UpdateID: 0, StartingIndex: 1, NumberOfTracks: count });
+        } else {
+          await callSoap(ip, "AVTransport", "RemoveAllTracksFromQueue", { InstanceID: 0 });
+          await this.addQueueEntries(ip, entries);
+          await callSoap(ip, "AVTransport", "SetAVTransportURI", { InstanceID: 0, CurrentURI: `x-rincon-queue:${coordinator.uuid}#0`, CurrentURIMetaData: "" });
+          await callSoap(ip, "AVTransport", "Seek", { InstanceID: 0, Unit: "TRACK_NR", Target: String(track) });
+          await seekTime();
+          if (playing) await callSoap(ip, "AVTransport", "Play", { InstanceID: 0, Speed: 1 });
+        }
+        return toMove;
+      } finally {
+        // Back on, it keeps the song playing and shuffles the rest anew.
+        if (shuffled) await callSoap(ip, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: shuffled }).catch(() => undefined);
       }
-      return toMove;
     });
     return { moved, nowPlaying: await this.nowPlayingSettled(groupId) };
   }
@@ -1352,6 +1372,21 @@ export class SonosService {
   }
 
   // Append entries to the queue, 16 per call; one by one if the speaker won't take several.
+  /**
+   * Turns the shuffle off, if it's on, and returns the play mode to set back afterwards.
+   * Sonos lists a shuffled queue, seeks in it and removes from it in the shuffled order,
+   * but adds songs to the end of the real one (and somewhere in the middle of the
+   * shuffled one), so anything that counts queue positions works with the shuffle off.
+   * Turning it off keeps the song playing, at its place in the real order.
+   */
+  private async unshuffle(ip: string): Promise<string | undefined> {
+    const settings = await callSoap(ip, "AVTransport", "GetTransportSettings", { InstanceID: 0 });
+    const { repeat, shuffle } = parsePlayMode(settings.PlayMode);
+    if (!shuffle) return undefined;
+    await callSoap(ip, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: toPlayMode(repeat, false) });
+    return settings.PlayMode;
+  }
+
   private async addQueueEntries(ip: string, entries: { uri: string; metadata: string }[]): Promise<void> {
     for (let start = 0; start < entries.length; start += ADD_MULTIPLE_MAX) {
       const chunk = entries.slice(start, start + ADD_MULTIPLE_MAX);
