@@ -301,6 +301,9 @@ export type SpotifyAccountOrigin = "env" | "preference" | "auto";
 export interface SpotifyAccountsView {
   accounts: SonosSpotifyAccount[];
   selected?: { sid: number; sn: number; token: string; origin: SpotifyAccountOrigin };
+  // Logins removed in Settings ("sid:sn"), left out of `accounts`: old ones that only
+  // stale Sonos Favorites still name.
+  removed?: string[];
 }
 
 // The Spotify app's Client ID as Settings shows it: saved from Settings, taken from

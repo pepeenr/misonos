@@ -5,6 +5,8 @@ import type { SonosSpotifyAccount } from "@misonos/sonos-protocol";
 
 /** Shared with the bridge, which adds the names to /api/spotify/accounts. Keyed "sid:sn". */
 export const SPOTIFY_ACCOUNT_NAMES_PREF = "spotifyAccountNames";
+/** Shared with the bridge, which leaves these logins ("sid:sn") out of /api/spotify/accounts. */
+export const SPOTIFY_REMOVED_ACCOUNTS_PREF = "spotifyRemovedAccounts";
 
 export function accountKey(account: { sid: number; sn: number }): string {
   return `${account.sid}:${account.sn}`;
