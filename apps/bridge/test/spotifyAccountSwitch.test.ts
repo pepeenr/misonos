@@ -139,6 +139,17 @@ describe("moving the music to another Spotify login", () => {
     expect(sonos.mode).toBe("SHUFFLE_NOREPEAT");
   });
 
+  it("finds the song by its URI when the speaker still gives its shuffled number", async () => {
+    const songs = ["a", "b", "c", "d", "e"];
+    const sonos = new FakeQueueSpeaker("RINCON_A", songs.map((id) => songUri(id, 3)), { track: 2, mode: "SHUFFLE_NOREPEAT" });
+    callSoap.mockImplementation(async (_ip: string, _service: string, action: string, args: Record<string, unknown>) => {
+      const answer = sonos.handle(action, args);
+      return action === "GetPositionInfo" && sonos.mode === "NORMAL" && sonos.queue.length === 5 ? { ...answer, Track: "2" } : answer;
+    });
+    await service().moveSpotifyToAccount(GROUP.id, MIA);
+    expect(sonos.current).toBe("x-sonos-spotify:spotify%3Atrack%3Ad?sid=9&flags=8232&sn=5");
+  });
+
   it("stays paused when it was paused", async () => {
     speaker(QUEUE_URI, [songUri("a", 3), songUri("b", 3)], "PAUSED_PLAYBACK");
     await service().moveSpotifyToAccount(GROUP.id, MIA);
