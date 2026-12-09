@@ -1296,7 +1296,10 @@ export class SonosService {
         const entries = items.map((item) => queuedItemOnAccount(item, account));
         const position = await callSoap(ip, "AVTransport", "GetPositionInfo", { InstanceID: 0 });
         const count = items.length;
-        const track = Math.min(Math.max(1, numericPosition(position.Track) ?? 1), count);
+        // Find the song by its URI too, in case the number still counts in the shuffled order.
+        const reported = numericPosition(position.Track) ?? 1;
+        const found = items[reported - 1]?.uri === position.TrackURI ? reported : items.findIndex((item) => item.uri === position.TrackURI) + 1;
+        const track = Math.min(Math.max(1, found || reported), count);
         const at = usableSeekTime(position.RelTime);
         const seekTime = async () => {
           if (at) await callSoap(ip, "AVTransport", "Seek", { InstanceID: 0, Unit: "REL_TIME", Target: at }).catch(() => undefined);
@@ -1319,8 +1322,12 @@ export class SonosService {
         }
         return toMove;
       } finally {
-        // Back on, it keeps the song playing and shuffles the rest anew.
-        if (shuffled) await callSoap(ip, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: shuffled }).catch(() => undefined);
+        // Back on, it keeps the song playing and shuffles the rest anew. It waits until the
+        // song has started: a real speaker once lost the song and stopped around here.
+        if (shuffled) {
+          await this.untilStarted(ip);
+          await callSoap(ip, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: shuffled }).catch(() => undefined);
+        }
       }
     });
     return { moved, nowPlaying: await this.nowPlayingSettled(groupId) };
@@ -1385,6 +1392,15 @@ export class SonosService {
     if (!shuffle) return undefined;
     await callSoap(ip, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: toPlayMode(repeat, false) });
     return settings.PlayMode;
+  }
+
+  /** Waits, up to a few seconds, while the speaker is still starting a song (TRANSITIONING). */
+  private async untilStarted(ip: string): Promise<void> {
+    for (let waited = 0; waited < 6000; waited += 300) {
+      const transport = await callSoap(ip, "AVTransport", "GetTransportInfo", { InstanceID: 0 }).catch(() => undefined);
+      if (transport?.CurrentTransportState !== "TRANSITIONING") return;
+      await sleep(300);
+    }
   }
 
   private async addQueueEntries(ip: string, entries: { uri: string; metadata: string }[]): Promise<void> {
