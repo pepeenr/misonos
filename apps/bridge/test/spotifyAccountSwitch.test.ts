@@ -11,6 +11,7 @@ import {
   withSpotifyAccount,
   withSpotifyToken
 } from "../src/spotifySonos.js";
+import { FakeQueueSpeaker } from "./fakeQueueSpeaker.js";
 
 const { callSoap, discoverSsdp } = vi.hoisted(() => ({ callSoap: vi.fn(), discoverSsdp: vi.fn() }));
 vi.mock("../src/ssdp.js", () => ({ discoverSsdp }));
@@ -123,6 +124,19 @@ describe("moving the music to another Spotify login", () => {
       { InstanceID: 0, Unit: "REL_TIME", Target: "0:01:05" }
     ]);
     expect(calls("RemoveTrackRangeFromQueue")[0]).toMatchObject({ StartingIndex: 1, NumberOfTracks: 3 });
+  });
+
+  it("moves a shuffled queue in its real order, from the same song, and shuffles it again", async () => {
+    const songs = ["a", "b", "c", "d", "e"];
+    const sonos = new FakeQueueSpeaker("RINCON_A", songs.map((id) => songUri(id, 3)), { track: 2, mode: "SHUFFLE_NOREPEAT" });
+    callSoap.mockImplementation(async (_ip: string, _service: string, action: string, args: Record<string, unknown>) => sonos.handle(action, args));
+    expect(sonos.current).toBe(songUri("d", 3));
+
+    expect((await service().moveSpotifyToAccount(GROUP.id, MIA)).moved).toBe(5);
+    expect(sonos.queue).toEqual(songs.map((id) => `x-sonos-spotify:spotify%3Atrack%3A${id}?sid=9&flags=8232&sn=5`));
+    expect(sonos.current).toBe("x-sonos-spotify:spotify%3Atrack%3Ad?sid=9&flags=8232&sn=5");
+    expect(sonos.relTime).toBe("0:01:05");
+    expect(sonos.mode).toBe("SHUFFLE_NOREPEAT");
   });
 
   it("stays paused when it was paused", async () => {

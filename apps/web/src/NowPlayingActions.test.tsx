@@ -58,6 +58,19 @@ describe("the controls under the song", () => {
     expect(await screen.findByText("Spotify plays on Mia now.")).toBeTruthy();
   });
 
+  it("says so when Sonos kept the song on the old login", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (url.endsWith("/api/spotify/accounts")) return json({ accounts: [login(3, "Pepe"), login(5, "Mia")] });
+      if (url.endsWith("/spotify-account")) return json({ moved: 4, nowPlaying: { groupId: "g1", state: "PLAYING", title: "Song", uri: SONG_ON_PEPE, updatedAt: "" } });
+      return json({});
+    }));
+    render(<NowPlayingActions groupId="g1" nowPlaying={nowPlaying} onPlayed={() => {}} />);
+    fireEvent.change(await screen.findByRole("combobox", { name: "Spotify login" }), { target: { value: "9:5" } });
+    expect(await screen.findByText("Sonos still plays this song on Pepe. New Spotify songs go to Mia.")).toBeTruthy();
+    expect(screen.queryByText("Spotify plays on Mia now.")).toBeNull();
+  });
+
   it("lets go of the focus after a switch, and its arrow keys don't switch logins", async () => {
     render(<NowPlayingActions groupId="g1" nowPlaying={nowPlaying} onPlayed={() => {}} />);
     const select = await screen.findByRole("combobox", { name: "Spotify login" });

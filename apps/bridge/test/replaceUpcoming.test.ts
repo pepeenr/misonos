@@ -2,6 +2,7 @@ import type { NowPlaying, SonosGroup, SonosZone } from "@misonos/sonos-protocol"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { SonosService } from "../src/sonosService.js";
+import { FakeQueueSpeaker } from "./fakeQueueSpeaker.js";
 
 const { callSoap, discoverSsdp, fetchTrack } = vi.hoisted(() => ({ callSoap: vi.fn(), discoverSsdp: vi.fn(), fetchTrack: vi.fn() }));
 vi.mock("../src/ssdp.js", () => ({ discoverSsdp }));
@@ -70,6 +71,17 @@ describe("a song radio after the song playing now", () => {
     expect(actions()).not.toContain("Play");
     expect(actions()).not.toContain("SetAVTransportURI");
     expect(onEnqueue).toHaveBeenCalledWith({ groupId: GROUP.id, mode: "end" });
+  });
+
+  it("puts the radio after the song in the real order when the queue is shuffled, and leaves the shuffle off", async () => {
+    const sonos = new FakeQueueSpeaker("RINCON_A", ["s1", "s2", "s3", "s4", "s5"], { track: 4, mode: "SHUFFLE_NOREPEAT" });
+    callSoap.mockImplementation(async (_ip: string, _service: string, action: string, args: Record<string, unknown>) => sonos.handle(action, args));
+    expect(sonos.current).toBe("s2");
+
+    await service().replaceUpcoming(GROUP.id, RADIO);
+    expect(sonos.current).toBe("s2");
+    expect(sonos.mode).toBe("NORMAL");
+    expect(sonos.queue).toEqual(["s1", "s2", expect.stringContaining("/api/stream/navidrome/r1/"), expect.stringContaining("/api/stream/navidrome/r2/")]);
   });
 
   it("removes nothing when the song playing is the last one", async () => {

@@ -49,7 +49,14 @@ export function NowPlayingActions({ groupId, nowPlaying, onPlayed }: NowPlayingA
     try {
       const result = await bridgeApi.setSpotifyAccount(groupId, { sid: account.sid, sn: account.sn });
       onPlayed(result.nowPlaying);
-      setStatus({ ok: true, message: `Spotify plays on ${loginLabel(account)} now.` });
+      // Say what the speakers do, not what was asked.
+      const playsOn = spotifyLoginOfUri(result.nowPlaying.uri);
+      if (playsOn && accountKey(playsOn) !== key) {
+        const still = choices.find((choice) => accountKey(choice) === accountKey(playsOn)) ?? playsOn;
+        setStatus({ ok: false, message: `Sonos still plays this song on ${loginLabel(still)}. New Spotify songs go to ${loginLabel(account)}.` });
+      } else {
+        setStatus({ ok: true, message: `Spotify plays on ${loginLabel(account)} now.` });
+      }
     } catch (err) {
       setStatus({ ok: false, message: err instanceof Error ? err.message : "Couldn't switch the Spotify login" });
     } finally {
