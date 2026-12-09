@@ -199,3 +199,26 @@ describe("Spotify artist radio", () => {
     expect(calls("SetAVTransportURI")[0].CurrentURI).toBe(RADIO_ON_PEPE);
   });
 });
+
+describe("removed Spotify logins", () => {
+  const OLD = { sid: 9, sn: 6, token: "SA_RINCON2311_X_#Svc2311-0000cccc-Token", seenOn: ["Old favorite"], uses: 9 };
+  const listed = [{ ...OLD }, { ...PEPE, seenOn: ["Song"], uses: 3 }, { ...MIA, seenOn: ["Other"], uses: 1 }];
+
+  it("leaves removed logins out, and never picks one to play on", async () => {
+    const sonos = service();
+    vi.spyOn(sonos, "spotifyAccounts").mockResolvedValue(listed);
+    sonos.readRemovedSpotifyAccounts = async () => ["9:6", 42];
+    const view = await sonos.spotifyAccountsView();
+    expect(view.accounts.map((account) => account.sn)).toEqual([3, 5]);
+    expect(view.removed).toEqual(["9:6"]);
+    expect(view.selected).toEqual({ ...PEPE, origin: "auto" });
+  });
+
+  it("lists every login when none is removed", async () => {
+    const sonos = service();
+    vi.spyOn(sonos, "spotifyAccounts").mockResolvedValue(listed);
+    const view = await sonos.spotifyAccountsView();
+    expect(view.accounts.map((account) => account.sn)).toEqual([6, 3, 5]);
+    expect(view.removed).toEqual([]);
+  });
+});

@@ -21,6 +21,8 @@ import path from "node:path";
 const SPOTIFY_ACCOUNT_PREF = "spotifySonosAccount";
 // Names the household gave its Sonos Spotify logins ("Mia", "Pepe"), keyed "sid:sn".
 const SPOTIFY_ACCOUNT_NAMES_PREF = "spotifyAccountNames";
+// Old Sonos Spotify logins removed in Settings ("sid:sn" list), no longer offered.
+const SPOTIFY_REMOVED_ACCOUNTS_PREF = "spotifyRemovedAccounts";
 // The volume cap set in Settings (0–100), shared with the web app's sliders.
 const MAX_VOLUME_PREF = "maxVolume";
 
@@ -88,6 +90,7 @@ export function createServer(service: SonosService, config: BridgeConfig, store:
 
   // Which Sonos Spotify account Spotify items play with, when picked in Settings.
   service.readSpotifyAccountChoice = async () => (await store.getPreference(SPOTIFY_ACCOUNT_PREF))?.value;
+  service.readRemovedSpotifyAccounts = async () => (await store.getPreference(SPOTIFY_REMOVED_ACCOUNTS_PREF))?.value;
 
   service.onSnapshot = (snapshot) => {
     void ensureSonosSubscriptions(snapshot);

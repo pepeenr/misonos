@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { SpotifyAccountsView, SpotifyAuthStatus, SpotifyClientStatus } from "@misonos/sonos-protocol";
 import { bridgeApi } from "./api.js";
 import { apiUrl } from "./servers.js";
-import { accountKey, SPOTIFY_ACCOUNT_NAMES_PREF } from "./spotifyLogins.js";
+import { accountKey, SPOTIFY_ACCOUNT_NAMES_PREF, SPOTIFY_REMOVED_ACCOUNTS_PREF } from "./spotifyLogins.js";
 import { SPOTIFY_ACCOUNT_PREF } from "./spotifyProfiles.js";
 
 const CALLBACK_PATH = "/api/sources/spotify/auth/callback";
@@ -146,6 +146,16 @@ export function SpotifySettings({ onSourcesChanged }: { onSourcesChanged?: () =>
       setError(err instanceof Error ? err.message : "Couldn't save the name");
     }
   }, [accounts, loadAccounts]);
+
+  // An old login (only stale Sonos Favorites still name it) leaves the lists, with its
+  // library sign-in. "Bring back" lists every removed one again.
+  const setRemoved = useCallback(async (removed: string[], signOut?: string) => {
+    const done = await change(async () => {
+      if (signOut) await bridgeApi.spotifyLogout(signOut);
+      await bridgeApi.setPreference(SPOTIFY_REMOVED_ACCOUNTS_PREF, removed);
+    }, "Couldn't change the logins");
+    if (done) await loadAccounts();
+  }, [change, loadAccounts]);
 
   if (unavailable || !status || !client) return null;
 
@@ -341,11 +351,24 @@ export function SpotifySettings({ onSourcesChanged }: { onSourcesChanged?: () =>
                         busy={busy}
                         onConnect={() => window.location.assign(connectUrl(accountKey(account)))}
                         onDisconnect={() => void change(() => bridgeApi.spotifyLogout(accountKey(account)), "Couldn't disconnect")}
+                        onRemove={checked || pinnedByEnv || account.name?.trim() ? undefined : () => void setRemoved(
+                          [...(accounts.removed ?? []), accountKey(account)],
+                          status.profiles?.[accountKey(account)] ? accountKey(account) : undefined
+                        )}
                       />
                     </div>
                   );
                 })}
               </div>
+              {accounts.removed?.length ? (
+                <div className="settings-card-row">
+                  <span className="settings-card-help">
+                    {accounts.removed.length === 1 ? "1 removed login is" : `${accounts.removed.length} removed logins are`} hidden
+                    ({accounts.removed.map((key) => `#${key.split(":")[1]}`).join(", ")}).
+                  </span>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => void setRemoved([])}>Bring back</button>
+                </div>
+              ) : null}
             </>
           )}
         </>
@@ -355,7 +378,7 @@ export function SpotifySettings({ onSourcesChanged }: { onSourcesChanged?: () =>
 }
 
 /** Whose library Music shows for a Sonos login, and a way to give the login its own account. */
-function LoginLibrary({ own, sameAs, fallback, busy, onConnect, onDisconnect }: {
+function LoginLibrary({ own, sameAs, fallback, busy, onConnect, onDisconnect, onRemove }: {
   own?: { id: string; displayName?: string };
   /** Other logins connected to this same Spotify account: one of them is likely wrong. */
   sameAs: string[];
@@ -363,7 +386,20 @@ function LoginLibrary({ own, sameAs, fallback, busy, onConnect, onDisconnect }: 
   busy: boolean;
   onConnect: () => void;
   onDisconnect: () => void;
+  /** Hide an old login; not offered for the one songs play on, nor a named one (in use). */
+  onRemove?: () => void;
 }) {
+  const remove = onRemove ? (
+    <button
+      type="button"
+      className="secondary"
+      disabled={busy}
+      title="Hide this old login here, with its library sign-in. Sonos Favorites that still name it keep playing."
+      onClick={onRemove}
+    >
+      Remove
+    </button>
+  ) : null;
   return (
     <div className="spotify-login-library">
       {own ? (
@@ -374,12 +410,18 @@ function LoginLibrary({ own, sameAs, fallback, busy, onConnect, onDisconnect }: 
               ? `, the same account as ${sameAs.join(" and ")}. If this login is someone else's, disconnect it and connect again as them.`
               : "."}
           </span>
-          <button type="button" className="secondary" disabled={busy} onClick={onDisconnect}>Disconnect</button>
+          <span className="source-login-actions">
+            <button type="button" className="secondary" disabled={busy} onClick={onDisconnect}>Disconnect</button>
+            {remove}
+          </span>
         </>
       ) : (
         <>
           <span>{fallback ? `Music shows ${fallback}'s library.` : "No Spotify account connected."}</span>
-          <button type="button" disabled={busy} onClick={onConnect}>{fallback ? "Connect its own account" : "Connect Spotify"}</button>
+          <span className="source-login-actions">
+            <button type="button" disabled={busy} onClick={onConnect}>{fallback ? "Connect its own account" : "Connect Spotify"}</button>
+            {remove}
+          </span>
         </>
       )}
     </div>

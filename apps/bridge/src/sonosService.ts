@@ -157,6 +157,8 @@ export class SonosService {
   }) => void;
   // The Sonos Spotify account picked in Settings ({ sid, sn, token }), if any.
   readSpotifyAccountChoice?: () => Promise<unknown>;
+  // The Sonos Spotify logins removed in Settings ("sid:sn" list), if any.
+  readRemovedSpotifyAccounts?: () => Promise<unknown>;
   private spotifyAccountCache: { accounts: SonosSpotifyAccount[]; expires: number } | undefined;
   // Each coordinator's queue past its first page, as last listed (queueListing).
   private queueListings = new Map<string, { updateId: string; items: QueueItem[]; at: number }>();
@@ -901,9 +903,17 @@ export class SonosService {
   }
 
   async spotifyAccountsView(refresh = false): Promise<SpotifyAccountsView> {
-    const accounts = await this.spotifyAccounts(refresh).catch(() => []);
+    const { accounts, removed } = await this.listedSpotifyAccounts(refresh);
     const selected = await this.selectSpotifyAccount(accounts);
-    return { accounts, selected };
+    return { accounts, selected, removed };
+  }
+
+  // The logins Settings and the main screen offer: all but those removed in Settings.
+  private async listedSpotifyAccounts(refresh = false): Promise<{ accounts: SonosSpotifyAccount[]; removed: string[] }> {
+    const all = await this.spotifyAccounts(refresh).catch(() => []);
+    const value = await this.readRemovedSpotifyAccounts?.().catch(() => undefined);
+    const removed = Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : [];
+    return { accounts: all.filter((account) => !removed.includes(`${account.sid}:${account.sn}`)), removed };
   }
 
   // MISONOS_SPOTIFY_SN wins, then the account picked in Settings, then the one most
@@ -928,7 +938,7 @@ export class SonosService {
   }
 
   private async spotifyPlaybackAccount(): Promise<Pick<SonosSpotifyAccount, "sid" | "sn" | "token">> {
-    const account = await this.selectSpotifyAccount(await this.spotifyAccounts().catch(() => []));
+    const account = await this.selectSpotifyAccount((await this.listedSpotifyAccounts()).accounts);
     if (!account) {
       throw new Error(
         "MiSonos can't tell which Spotify account Sonos should play with. In the Sonos app, add any Spotify song to Sonos Favorites, or set MISONOS_SPOTIFY_SN."
