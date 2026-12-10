@@ -133,12 +133,6 @@ export interface BridgeSnapshot {
   groups: SonosGroup[];
 }
 
-/** What "Mirror to all rooms" did: the rooms (by group) that now play the same, and the ones that couldn't. */
-export interface MirrorResult {
-  mirrored: string[];
-  failed: { room: string; error: string }[];
-}
-
 export interface MusicServiceDescriptor {
   id: number;
   name: string;

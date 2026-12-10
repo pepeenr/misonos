@@ -2,7 +2,8 @@ import { AudioLines, Blend, Check, ChevronDown, ChevronUp, Gauge, GripVertical, 
 import { Fragment, lazy, Suspense, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { BridgeSnapshot, EqPayload, EqPreset, EqPresetValues, EqState, Favorite, NowPlaying, PlaybackState, PlayHistoryChange, QueueItem, RepeatMode, SonosGroup, SonosZone, SourceBrowseItem, SourceDescriptor, TransportAction, VolumeState, YouTubeImportJob, YouTubeImportStatus } from "@misonos/sonos-protocol";
-import { BUILT_IN_EQ_PRESETS } from "@misonos/sonos-protocol";
+import { BUILT_IN_EQ_PRESETS, parseGroupLayout, separationPlan, type GroupLayout } from "@misonos/sonos-protocol";
+import { GROUP_LAYOUT_PREF, separationText } from "./roomGrouping.js";
 import { startAccessSignIn, useAccessSignedOut } from "./accessSession.js";
 import { artSrc, bridgeApi, subscribeBridgeEvents } from "./api.js";
 import { songRadioMessage } from "./songRadio.js";
@@ -134,6 +135,8 @@ export function App() {
   const pendingNudgeRef = useRef<{ token: string; timer: number } | null>(null);
   const lastPlayingUriRef = useRef<string | null>(null);
   const [groupPlayback, setGroupPlayback] = useState<Record<string, PlaybackState>>({});
+  // How the rooms were grouped before "Unite all rooms": what "Separate rooms" goes back to.
+  const [groupLayout, setGroupLayout] = useState<GroupLayout | undefined>();
   const [showDevPanels, setShowDevPanels] = useState<boolean>(() => readLocalPref(SHOW_DEV_PANELS_PREF) ?? false);
   // Volume ceiling (0–100): the sliders span 0..maxVolume, so the controller can't go louder.
   const [maxVolume, setMaxVolume] = useState<number>(() => readLocalPref(MAX_VOLUME_PREF) ?? 100);
@@ -890,28 +893,69 @@ export function App() {
   const selectedGroupOption = groupOptions.find((option) => option.id === (selectedGroupId || selectedGroup?.id)) ?? groupOptions[0];
   const targetPlayback = { ...groupPlayback, [LOCAL_DEVICE_ID]: (localPlayer.playing ? "PLAYING" : "PAUSED_PLAYBACK") as PlaybackState };
 
-  // "Mirror to all rooms" in the room menu: every other group gets a copy of what the
-  // selected room plays, each on its own, so rooms keep their own volume and controls.
-  // "This device" isn't a room: it's never a target, and there's nothing to mirror
-  // while it's the one selected.
-  const mirrorTargets = selectedGroup && !isOptimisticGroupId(selectedGroup.id)
-    ? groupOptions.filter((option) => !option.device && option.id !== selectedGroup.id).map((option) => option.zoneList)
-    : [];
-  const mirrorToAllRooms = async () => {
-    if (!selectedGroup || mirrorTargets.length === 0) return;
-    const source = selectedGroupOption?.zoneList || selectedGroup.coordinatorName;
-    notify(`Copying ${source}'s music to ${mirrorTargets.join(", ")}…`);
+  // "Unite all rooms" in the room menu: every other room joins the selected group, so the
+  // house plays one stream in sync (one Spotify account). "Separate rooms" splits the group
+  // back into the groups from before (every room alone when there's no "before"); the rooms
+  // that split off are quiet. "This device" isn't a room: neither is offered on it.
+  const loadGroupLayout = useCallback(async () => {
     try {
-      const result = await bridgeApi.mirrorPlayback(selectedGroup.id);
-      if (result.failed.length > 0) {
-        notify(`${result.failed.map((entry) => `${entry.room}: ${entry.error}`).join("; ")}. ${result.mirrored.join(", ")} ${result.mirrored.length === 1 ? "plays" : "play"} it.`, false);
-      } else {
-        notify(`${result.mirrored.join(", ")} ${result.mirrored.length === 1 ? "plays" : "play"} what ${source} plays.`);
-      }
-    } catch (error) {
-      notifyError(error, "Couldn't mirror to the other rooms");
+      setGroupLayout(parseGroupLayout((await bridgeApi.getPreference(GROUP_LAYOUT_PREF)).value));
+    } catch {
+      // The menu then offers to split every room off alone.
     }
-    void loadGroupPlayback(groups);
+  }, []);
+  useEffect(() => { void loadGroupLayout(); }, [loadGroupLayout]);
+  const selectedDisplayGroup = selectedGroup ? displayGroups.find((group) => group.id === selectedGroup.id) : undefined;
+  const uniteTargets = selectedDisplayGroup && !isOptimisticGroupId(selectedDisplayGroup.id)
+    ? householdZones.filter((zone) => !selectedDisplayGroup.zones.some((member) => member.uuid === zone.uuid))
+    : [];
+  const roomName = (uuid: string) => householdZones.find((zone) => zone.uuid === uuid)?.name ?? uuid;
+  const separation = selectedDisplayGroup && !isOptimisticGroupId(selectedDisplayGroup.id)
+    ? separationPlan(selectedDisplayGroup, groupLayout)
+    : undefined;
+  const separateHint = separation && separation.splits.length > 0 ? separationText(separation, roomName) : undefined;
+
+  const uniteAllRooms = async () => {
+    if (!selectedGroup || isOptimisticGroupId(selectedGroup.id) || uniteTargets.length === 0) return;
+    const source = selectedGroupOption?.zoneList || selectedGroup.coordinatorName;
+    // Show the rooms joined at once; the bridge's answer (a few seconds) replaces this.
+    const edits: PendingGroupEdit[] = uniteTargets.map((zone) => ({ id: randomEditId(), type: "join", zoneId: zone.id, groupId: selectedGroup.id }));
+    setPendingGroupEdits((current) => [...current, ...edits]);
+    try {
+      const result = await bridgeApi.uniteAllRooms(selectedGroup.id);
+      applySnapshot(result.snapshot);
+      setGroupLayout(result.layout);
+      // Joining can give the group a new id; stay on it.
+      const united = result.snapshot.groups.find((group) => group.coordinatorId === selectedGroup.coordinatorId);
+      if (united) setSelectedGroupId(united.id);
+      if (result.failed.length > 0) notify(`Couldn't add ${result.failed.join(", ")} to ${source}.`, false);
+      else notify(`Every room now plays what ${source} plays.`);
+    } catch (error) {
+      notifyError(error, "Couldn't unite the rooms");
+    } finally {
+      setPendingGroupEdits((current) => current.filter((edit) => !edits.includes(edit)));
+    }
+  };
+
+  const separateRooms = async () => {
+    if (!selectedGroup || !separation || separation.splits.length === 0) return;
+    // Show the rooms split off at once; the bridge's answer replaces this.
+    const edits: PendingGroupEdit[] = separation.splits.flat().map((uuid) => ({ id: randomEditId(), type: "standalone", zoneId: householdZones.find((zone) => zone.uuid === uuid)?.id ?? uuid }));
+    const hint = separateHint;
+    setPendingGroupEdits((current) => [...current, ...edits]);
+    try {
+      const result = await bridgeApi.separateRooms(selectedGroup.id);
+      applySnapshot(result.snapshot);
+      setGroupLayout(result.layout);
+      const staying = result.snapshot.groups.find((group) => group.coordinatorId === selectedGroup.coordinatorId);
+      if (staying) setSelectedGroupId(staying.id);
+      if (result.failed.length > 0) notify(`Couldn't split off ${result.failed.join(", ")}.`, false);
+      else if (hint) notify(hint);
+    } catch (error) {
+      notifyError(error, "Couldn't separate the rooms");
+    } finally {
+      setPendingGroupEdits((current) => current.filter((edit) => !edits.includes(edit)));
+    }
   };
   const primaryVolumeLabel = selectedGroup && selectedVisibleZones.length > 1
     ? `${selectedGroupOption?.name ?? "Group"} group`
@@ -998,9 +1042,11 @@ export function App() {
           playback={targetPlayback}
           onTogglePlay={(groupId, playing) => { if (groupId === LOCAL_DEVICE_ID) localPlayer.toggle(); else void toggleGroupPlayback(groupId, playing ? "pause" : "play"); }}
           onPauseAll={() => void pauseAllGroups()}
-          onMirrorAll={selectedGroup ? () => void mirrorToAllRooms() : undefined}
-          mirrorTargets={mirrorTargets}
-          onOpen={() => { if (groups.length > 0) void loadGroupPlayback(groups); }}
+          onUniteAll={selectedGroup ? () => void uniteAllRooms() : undefined}
+          uniteTargets={uniteTargets.map((zone) => zone.name)}
+          onSeparate={separateHint ? () => void separateRooms() : undefined}
+          separateHint={separateHint}
+          onOpen={() => { if (groups.length > 0) void loadGroupPlayback(groups); void loadGroupLayout(); }}
         />
         <div className="topbar-actions">
           <ViewTabs view={view} onSelect={navigate} />

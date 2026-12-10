@@ -1,4 +1,4 @@
-import { allTagBlocks, attrText, firstDidlItem, parseDidlItems, selfClosingTags, tagText, type Alarm, type AlarmInput, type AlarmProgram, type AlarmRecurrence, type BridgeSnapshot, type EqPayload, type EqState, type MirrorResult, type NowPlaying, type PlaybackState, type QueueItem, type RepeatMode, type SonosGroup, type SonosZone, type TransportAction, type VolumePayload, type VolumeState } from "@misonos/sonos-protocol";
+import { allTagBlocks, attrText, firstDidlItem, parseDidlItems, selfClosingTags, tagText, type Alarm, type AlarmInput, type AlarmProgram, type AlarmRecurrence, type BridgeSnapshot, type EqPayload, type EqState, type GroupLayout, type NowPlaying, type PlaybackState, type QueueItem, type RepeatMode, type SonosGroup, type SonosZone, type TransportAction, type VolumePayload, type VolumeState, separationPlan } from "@misonos/sonos-protocol";
 import { loadConfig, type BridgeConfig } from "./config.js";
 import { discoverSsdp } from "./ssdp.js";
 import { callSoap, SonosSoapError, type ServiceType } from "./sonosSoap.js";
@@ -24,7 +24,6 @@ import {
   isSonosSpotifyUri,
   isSpotifyUri,
   mergeSpotifyAccounts,
-  queuedItemAsIs,
   queuedItemOnAccount,
   spotifyAccountOfUri,
   spotifyAccountsInDidl,
@@ -711,84 +710,79 @@ export class SonosService {
   }
 
   /**
-   * "Mirror to all rooms": every other group plays what this one plays, each on its own.
-   * Nothing is grouped, so every room keeps its own volume and controls. A queue is
-   * copied and started at the same song and second (the room's own queue is kept in
-   * Recent queues first); a radio, line-in or other stream is tuned in as it is. They
-   * start together but aren't kept in sync: a skip in one room stays in that room.
+   * "Unite all rooms": every room outside the group joins it, so the whole house plays
+   * what the group plays, in sync, from one stream (so on one Spotify account). A room
+   * joins through its visible member (its stereo partner and Sub follow). One room
+   * refusing doesn't stop the others; only when none could join does it throw.
    */
-  async mirrorPlayback(groupId: string): Promise<MirrorResult> {
+  async uniteAllZones(groupId: string): Promise<{ snapshot: BridgeSnapshot; failed: string[] }> {
     const group = await this.requireGroup(groupId);
-    const source = await this.requireZone(group.coordinatorId);
-    const targets = [...this.groups.values()].filter((other) => other.id !== group.id);
-    if (targets.length === 0) return { mirrored: [], failed: [] };
-    const ip = source.ipAddress;
-    const [media, transport, settings] = await this.guardSoap(source.uuid, () => Promise.all([
-      callSoap(ip, "AVTransport", "GetMediaInfo", { InstanceID: 0 }),
-      callSoap(ip, "AVTransport", "GetTransportInfo", { InstanceID: 0 }),
-      callSoap(ip, "AVTransport", "GetTransportSettings", { InstanceID: 0 })
-    ]));
-    const current = media.CurrentURI ?? "";
-    const playing = normalizePlaybackState(transport.CurrentTransportState) === "PLAYING";
-    if (!current) throw new Error(`Nothing is playing in ${roomsOf(group)}`);
-    // Spotify Connect, AirPlay and the TV belong to the speaker they play on.
-    if (/^x-sonos-(?:vli|htastream):/i.test(current)) {
-      throw new Error(`${roomsOf(group)} plays from Spotify Connect, AirPlay or the TV, which only grouping can share`);
-    }
-    const fromQueue = programOfUri(current) === "queue";
-    const sourceMode = parsePlayMode(settings.PlayMode);
-    const entries = fromQueue ? (await this.queuedItems(ip)).map(queuedItemAsIs) : [];
-    if (fromQueue && entries.length === 0) throw new Error(`The queue in ${roomsOf(group)} is empty`);
-
-    // Every room gets the music ready (the queue copied, or the stream tuned in)...
-    const prepared = await Promise.allSettled(targets.map(async (target) => {
-      const coordinator = await this.requireZone(target.coordinatorId);
-      const to = coordinator.ipAddress;
-      await this.guardSoap(coordinator.uuid, async () => {
-        if (fromQueue) {
-          await this.archiveQueueBeforeReplace(target.id, coordinator.uuid, to);
-          await callSoap(to, "AVTransport", "RemoveAllTracksFromQueue", { InstanceID: 0 });
-          await this.addQueueEntries(to, entries);
-          await callSoap(to, "AVTransport", "SetAVTransportURI", { InstanceID: 0, CurrentURI: `x-rincon-queue:${coordinator.uuid}#0`, CurrentURIMetaData: "" });
-          // Unshuffled for now, so the song number below counts in the order the songs
-          // went in (the source's order as it lists it, shuffled or not).
-          if (settings.PlayMode) await callSoap(to, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: toPlayMode(sourceMode.repeat, false) });
-        } else {
-          await callSoap(to, "AVTransport", "SetAVTransportURI", { InstanceID: 0, CurrentURI: current, CurrentURIMetaData: media.CurrentURIMetaData ?? "" });
-        }
-      });
-      return coordinator;
-    }));
-
-    // ...then they all start from where the source is by now, together.
-    const position: Record<string, string | undefined> = fromQueue
-      ? await callSoap(ip, "AVTransport", "GetPositionInfo", { InstanceID: 0 }).catch(() => ({}))
-      : {};
-    const track = Math.min(Math.max(1, numericPosition(position.Track) ?? 1), entries.length || 1);
-    const at = usableSeekTime(position.RelTime);
-    const started = await Promise.allSettled(prepared.map(async (ready) => {
-      if (ready.status === "rejected") throw ready.reason;
-      const to = ready.value.ipAddress;
-      if (fromQueue) {
-        await callSoap(to, "AVTransport", "Seek", { InstanceID: 0, Unit: "TRACK_NR", Target: String(track) });
-        if (at) await callSoap(to, "AVTransport", "Seek", { InstanceID: 0, Unit: "REL_TIME", Target: at }).catch(() => undefined);
-        // Shuffled again from the song it's on, like the source.
-        if (sourceMode.shuffle && settings.PlayMode) await callSoap(to, "AVTransport", "SetPlayMode", { InstanceID: 0, NewPlayMode: settings.PlayMode });
+    const coordinator = await this.requireZone(group.coordinatorId);
+    const others = [...this.zones.values()].filter((zone) =>
+      zone.visible && !group.zones.some((member) => member.uuid === zone.uuid)
+    );
+    if (others.length === 0) return { snapshot: await this.snapshot(), failed: [] };
+    const failed: string[] = [];
+    let firstError: unknown;
+    // One at a time: Sonos can refuse a topology change while another is still settling.
+    for (const zone of others) {
+      try {
+        await this.joinRoom(zone, coordinator.uuid);
+      } catch (error) {
+        failed.push(zone.name);
+        firstError ??= error;
       }
-      if (playing) await callSoap(to, "AVTransport", "Play", { InstanceID: 0, Speed: 1 });
-    }));
-
-    const result: MirrorResult = { mirrored: [], failed: [] };
-    started.forEach((outcome, index) => {
-      const room = roomsOf(targets[index]);
-      if (outcome.status === "fulfilled") result.mirrored.push(room);
-      else result.failed.push({ room, error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason) });
-    });
-    if (result.mirrored.length === 0) {
-      const first = started.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
-      throw first?.reason ?? new Error("No room could play it");
     }
-    return result;
+    if (failed.length === others.length) throw firstError;
+    await sleep(1200);
+    return { snapshot: await this.discover(), failed };
+  }
+
+  /**
+   * "Separate rooms": the group splits back into the groups from before "Unite all rooms"
+   * (every room alone without that layout; see separationPlan). The coordinator's rooms
+   * keep playing. Each group that splits off is quiet: its lead leaves first (Sonos stops
+   * a room that leaves a group), then the others join the lead.
+   */
+  async separateGroup(groupId: string, layout?: GroupLayout): Promise<{ snapshot: BridgeSnapshot; failed: string[] }> {
+    const group = await this.requireGroup(groupId);
+    const { splits } = separationPlan(group, layout);
+    if (splits.length === 0) return { snapshot: await this.snapshot(), failed: [] };
+    const failed: string[] = [];
+    let firstError: unknown;
+    let moved = 0;
+    for (const [leadId, ...rest] of splits) {
+      const lead = await this.requireZone(leadId);
+      const members = await Promise.all(rest.map((id) => this.requireZone(id)));
+      try {
+        await callSoap(lead.ipAddress, "AVTransport", "BecomeCoordinatorOfStandaloneGroup", { InstanceID: 0 });
+        moved += 1;
+      } catch (error) {
+        failed.push(lead.name, ...members.map((zone) => zone.name));
+        firstError ??= error;
+        continue;
+      }
+      for (const zone of members) {
+        try {
+          await this.joinRoom(zone, lead.uuid);
+          moved += 1;
+        } catch (error) {
+          failed.push(zone.name);
+          firstError ??= error;
+        }
+      }
+    }
+    if (moved === 0) throw firstError;
+    await sleep(1200);
+    return { snapshot: await this.discover(), failed };
+  }
+
+  private async joinRoom(zone: SonosZone, coordinatorUuid: string): Promise<void> {
+    await callSoap(zone.ipAddress, "AVTransport", "SetAVTransportURI", {
+      InstanceID: 0,
+      CurrentURI: `x-rincon:${coordinatorUuid}`,
+      CurrentURIMetaData: ""
+    });
   }
 
   async promoteZoneToCoordinator(zoneId: string): Promise<BridgeSnapshot> {
@@ -1774,12 +1768,6 @@ export class SonosService {
     if (!zone) throw new Error(`Unknown Sonos zone: ${zoneId}`);
     return zone;
   }
-}
-
-// A group's rooms by name, the way the app lists them: "Office + Living Room".
-function roomsOf(group: SonosGroup): string {
-  const visible = group.zones.filter((zone) => zone.visible);
-  return (visible.length > 0 ? visible : group.zones).map((zone) => zone.name).join(" + ") || group.coordinatorName;
 }
 
 // When the real topology is unreadable, every discovered zone becomes its own group so

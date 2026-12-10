@@ -1,6 +1,7 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { URL } from "node:url";
 import type { AlarmInput, BridgeEvent, EqPayload, EqPreset, Favorite, NowPlaying, PlaybackMode, RecentlyViewedItem, RepeatMode, SonosGroup, SonosZone, SourceItemKind, TransportAction, VolumePayload, VolumeState } from "@misonos/sonos-protocol";
+import { groupLayoutOf, parseGroupLayout, type GroupingResult } from "@misonos/sonos-protocol";
 import type { BridgeConfig } from "./config.js";
 import { PlayHistoryRecorder } from "./playHistory.js";
 import { QueueReturn } from "./queueReturn.js";
@@ -19,6 +20,8 @@ import { YouTubeImporter, YouTubeImportError } from "./youtubeImport.js";
 import path from "node:path";
 
 const SPOTIFY_ACCOUNT_PREF = "spotifySonosAccount";
+// How the rooms were grouped before "Unite all rooms" (a GroupLayout), for "Separate rooms".
+const GROUP_LAYOUT_PREF = "groupsBeforeUnite";
 // Names the household gave its Sonos Spotify logins ("Mia", "Pepe"), keyed "sid:sn".
 const SPOTIFY_ACCOUNT_NAMES_PREF = "spotifyAccountNames";
 // Old Sonos Spotify logins removed in Settings ("sid:sn" list), no longer offered.
@@ -368,10 +371,33 @@ export function createServer(service: SonosService, config: BridgeConfig, store:
       return json(response, snapshot);
     }
 
-    // "Mirror to all rooms": the other rooms play the same, each on its own.
-    const mirrorMatch = url.pathname.match(/^\/api\/groups\/([^/]+)\/mirror$/);
-    if (request.method === "POST" && mirrorMatch) {
-      return json(response, await service.mirrorPlayback(decodeURIComponent(mirrorMatch[1])));
+    // "Unite all rooms": every room joins this group. How the rooms were grouped before
+    // is kept, for "Separate rooms" to restore; uniting a house that's one group already
+    // keeps the layout from before.
+    const uniteMatch = url.pathname.match(/^\/api\/groups\/([^/]+)\/unite$/);
+    if (request.method === "POST" && uniteMatch) {
+      const before = groupLayoutOf((await service.snapshot()).groups);
+      const result = await service.uniteAllZones(decodeURIComponent(uniteMatch[1]));
+      if (before.groups.length > 1 && result.failed.length < before.groups.length - 1) {
+        await store.setPreference(GROUP_LAYOUT_PREF, before);
+      }
+      await ensureSonosSubscriptions(result.snapshot);
+      sendEvent({ type: "snapshot", payload: result.snapshot, at: new Date().toISOString() });
+      const layout = parseGroupLayout((await store.getPreference(GROUP_LAYOUT_PREF))?.value);
+      return json(response, { ...result, layout } satisfies GroupingResult);
+    }
+
+    // "Separate rooms": back to the groups from before uniting; the rooms that split off
+    // are quiet. Once every room has moved, the layout is used up.
+    const separateMatch = url.pathname.match(/^\/api\/groups\/([^/]+)\/separate$/);
+    if (request.method === "POST" && separateMatch) {
+      const saved = parseGroupLayout((await store.getPreference(GROUP_LAYOUT_PREF))?.value);
+      const result = await service.separateGroup(decodeURIComponent(separateMatch[1]), saved);
+      const layout = result.failed.length === 0 ? undefined : saved;
+      if (saved && !layout) await store.setPreference(GROUP_LAYOUT_PREF, null);
+      await ensureSonosSubscriptions(result.snapshot);
+      sendEvent({ type: "snapshot", payload: result.snapshot, at: new Date().toISOString() });
+      return json(response, { ...result, layout } satisfies GroupingResult);
     }
 
     const promoteZoneMatch = url.pathname.match(/^\/api\/zones\/([^/]+)\/promote$/);

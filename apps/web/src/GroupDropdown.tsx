@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, Cast, ChevronDown, Pause, Play, Smartphone } from "lucide-react";
+import { AudioLines, ChevronDown, Group, Pause, Play, Smartphone, Ungroup } from "lucide-react";
 import { IconCategoryPlus } from "@tabler/icons-react";
 import type { PlaybackState } from "@misonos/sonos-protocol";
 import { hexToRgba, type GroupOption } from "./groupPalette.js";
@@ -13,14 +13,18 @@ interface GroupDropdownProps {
   playback?: Record<string, PlaybackState>;
   onTogglePlay?: (groupId: string, playing: boolean) => void;
   onPauseAll?: () => void;
-  /** Every other room plays a copy of what the selected one plays, on its own. Absent on "This device". */
-  onMirrorAll?: () => void;
-  /** The rooms (by group) that would get the copy; none when every room is in the selected group. */
-  mirrorTargets?: string[];
+  /** Every other room joins the selected group, to play what it plays, in sync. Absent on "This device". */
+  onUniteAll?: () => void;
+  /** The rooms that uniting would add; none when every room already plays together. */
+  uniteTargets?: string[];
+  /** Splits the selected group again. Absent while it's one room (or "This device"). */
+  onSeparate?: () => void;
+  /** Says who splits off, e.g. "Den goes back on its own, quiet". */
+  separateHint?: string;
   onOpen?: () => void;
 }
 
-export function GroupDropdown({ options, selectedId, selectedOption, onSelect, onEditGroups, playback = {}, onTogglePlay, onPauseAll, onMirrorAll, mirrorTargets = [], onOpen }: GroupDropdownProps) {
+export function GroupDropdown({ options, selectedId, selectedOption, onSelect, onEditGroups, playback = {}, onTogglePlay, onPauseAll, onUniteAll, uniteTargets = [], onSeparate, separateHint, onOpen }: GroupDropdownProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const anyPlaying = Object.values(playback).some((state) => state === "PLAYING");
@@ -119,7 +123,7 @@ export function GroupDropdown({ options, selectedId, selectedOption, onSelect, o
               </li>
             );
           })}
-          {onPauseAll || onMirrorAll || onEditGroups ? <li className="topbar-group-menu-separator" aria-hidden="true" /> : null}
+          {onPauseAll || onUniteAll || onSeparate || onEditGroups ? <li className="topbar-group-menu-separator" aria-hidden="true" /> : null}
           {onPauseAll ? (
             <li>
               <button
@@ -133,24 +137,37 @@ export function GroupDropdown({ options, selectedId, selectedOption, onSelect, o
               </button>
             </li>
           ) : null}
-          {onMirrorAll ? (
+          {onUniteAll ? (
             <li>
               <button
                 type="button"
                 className="topbar-group-menu-action"
-                disabled={mirrorTargets.length === 0}
-                onClick={() => { onMirrorAll(); setOpen(false); }}
+                disabled={uniteTargets.length === 0}
+                onClick={() => { onUniteAll(); setOpen(false); }}
               >
-                <Cast size={16} aria-hidden="true" />
+                <Group size={16} aria-hidden="true" />
                 <span className="topbar-group-label">
-                  <strong>Mirror to all rooms</strong>
+                  <strong>Unite all rooms</strong>
                   <small>
-                    {mirrorTargets.length === 0
+                    {uniteTargets.length === 0
                       ? "Every room already plays together"
-                      : mirrorTargets.length === 1
-                        ? `${mirrorTargets[0]} plays it too, on its own`
-                        : `${mirrorTargets.join(", ")} play it too, each on its own`}
+                      : `${uniteTargets.join(", ")} ${uniteTargets.length === 1 ? "joins" : "join"} ${selectedOption?.zoneList || "this room"}`}
                   </small>
+                </span>
+              </button>
+            </li>
+          ) : null}
+          {onSeparate ? (
+            <li>
+              <button
+                type="button"
+                className="topbar-group-menu-action"
+                onClick={() => { onSeparate(); setOpen(false); }}
+              >
+                <Ungroup size={16} aria-hidden="true" />
+                <span className="topbar-group-label">
+                  <strong>Separate rooms</strong>
+                  {separateHint ? <small>{separateHint}</small> : null}
                 </span>
               </button>
             </li>
