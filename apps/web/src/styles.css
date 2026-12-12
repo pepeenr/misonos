@@ -2976,6 +2976,16 @@ small {
   min-width: 0;
 }
 
+.volume-popover-row > div:first-child small {
+  color: #aeb4ad;
+  font-size: 0.76rem;
+}
+
+/* The whole group's slider is for phones, where the popup covers the main slider. */
+.volume-popover-group {
+  display: none;
+}
+
 .volume-control {
   display: flex;
   align-items: center;
@@ -3128,6 +3138,11 @@ small {
   .volume-popover-row {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .volume-popover-row.volume-popover-group {
+    display: flex;
+    background: rgba(145, 211, 196, 0.06);
   }
 
   .volume-control {

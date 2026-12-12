@@ -1423,6 +1423,22 @@ export function App() {
                     <button type="button" aria-label="Close room volumes" onClick={() => setVolumePopoverOpen(false)}>Close</button>
                   </div>
                 </div>
+                {/* On a phone this screen covers the main slider, so the whole group's volume is here too. */}
+                <div className="volume-popover-row volume-popover-group">
+                  <div>
+                    <strong>Whole group</strong>
+                    <small>Moves every room, keeping their balance</small>
+                  </div>
+                  <VolumeControl
+                    label="Whole group"
+                    value={groupVolume?.volume ?? 0}
+                    muted={groupVolume?.muted ?? false}
+                    maxVolume={maxVolume}
+                    disabled={!groupVolume}
+                    onChange={(volume) => void setSelectedGroupVolume(volume)}
+                    onMute={() => void toggleGroupMute()}
+                  />
+                </div>
                 {selectedVisibleZones.map((zone) => (
                   <div className="volume-popover-row" key={zone.id}>
                     <div>
