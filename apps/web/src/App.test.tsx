@@ -467,6 +467,60 @@ describe("App", () => {
     await waitFor(() => expect(evenOut).toBeDisabled());
   });
 
+  it("sets the whole group's volume from the room volumes popup", async () => {
+    const zones = [
+      { id: "z1", uuid: "z1", name: "Kitchen", ipAddress: "10.0.0.2", location: "", visible: true },
+      { id: "z2", uuid: "z2", name: "Office", ipAddress: "10.0.0.3", location: "", visible: true }
+    ];
+    const group = { id: "g1", coordinatorId: "z1", coordinatorName: "Kitchen", zones };
+    const roomVolumes: Record<string, number> = { z1: 8, z2: 12 };
+    let groupVolume = 10;
+    let groupMuted = false;
+    const groupSets: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/groups")) return json([group]);
+      if (url.endsWith("/api/zones")) return json(zones);
+      if (url.endsWith("/api/sources")) return json([]);
+      if (url.endsWith("/api/groups/g1/volume")) {
+        if (init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { volume?: number; muted?: boolean };
+          groupSets.push(body);
+          if (typeof body.volume === "number") {
+            // Sonos scales every room by the same step, so the rooms keep their balance.
+            const delta = body.volume - groupVolume;
+            for (const zone of Object.keys(roomVolumes)) roomVolumes[zone] += delta;
+            groupVolume = body.volume;
+          }
+          if (typeof body.muted === "boolean") groupMuted = body.muted;
+        }
+        return json({ id: "g1", volume: groupVolume, muted: groupMuted });
+      }
+      const zoneVolume = url.match(/\/api\/zones\/(z\d)\/volume$/);
+      if (zoneVolume) return json({ id: zoneVolume[1], volume: roomVolumes[zoneVolume[1]], muted: false });
+      if (url.endsWith("/now-playing")) return json({ groupId: "g1", state: "PLAYING", title: "Song", updatedAt: new Date().toISOString() });
+      if (url.endsWith("/queue")) return json([]);
+      return json({ groups: [group], zones });
+    }));
+    render(<DialogProvider><FavoritesProvider><LocalPlayerProvider><App /></LocalPlayerProvider></FavoritesProvider></DialogProvider>);
+
+    const mainSlider = await screen.findByRole("slider", { name: /group volume$/ });
+    await waitFor(() => expect(mainSlider).toHaveValue("10"));
+    fireEvent.pointerDown(mainSlider);
+    const popup = within(await screen.findByRole("dialog", { name: "Room volumes" }));
+    const wholeGroup = popup.getByRole("slider", { name: "Whole group volume" });
+    expect(wholeGroup).toHaveValue("10");
+
+    fireEvent.change(wholeGroup, { target: { value: "14" } });
+    await waitFor(() => expect(groupSets).toEqual([{ volume: 14 }]));
+    await waitFor(() => expect(popup.getByRole("slider", { name: "Kitchen volume" })).toHaveValue("12"));
+    expect(popup.getByRole("slider", { name: "Office volume" })).toHaveValue("16");
+    expect(wholeGroup).toHaveValue("14");
+
+    fireEvent.click(popup.getByRole("button", { name: "Mute Whole group" }));
+    await waitFor(() => expect(groupSets).toEqual([{ volume: 14 }, { muted: true }]));
+    expect(await popup.findByRole("button", { name: "Unmute Whole group" })).toBeInTheDocument();
+  });
+
   it("plays the queue from a row's play button, and pauses the row that's playing", async () => {
     const calls: Array<{ path: string; body: unknown }> = [];
     let nowPlaying = { groupId: "g1", state: "PLAYING", title: "One", playlistPosition: 1, updatedAt: new Date().toISOString() };
