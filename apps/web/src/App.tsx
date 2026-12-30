@@ -24,6 +24,8 @@ import { YouTubeSettings } from "./YouTubeSettings.js";
 import { disabledSourceIds, sourceSectionShown, useSourceList, useSourceSettings, type SourceSettings } from "./sourceSettings.js";
 import { describeImport, isYouTubeLink } from "./youtube.js";
 import { useYouTubeLink } from "./useYouTubeLink.js";
+import { useSearchHistory } from "./searchHistory.js";
+import { SearchHistoryBox } from "./SearchHistoryBox.js";
 import { useAppUpdate } from "./appUpdate.js";
 import { AppVersion } from "./AppVersion.js";
 import { YouTubeLinkPanel } from "./YouTubeLinkPanel.js";
@@ -1951,9 +1953,12 @@ function SourceBrowser({ active, selectedGroupId, selectedGroupName, customIcons
     onStarted: clearQuery
   });
 
-  const runSearch = useCallback(async (overrideType?: "song" | "artist" | "album") => {
-    const query = searchQuery.trim();
+  const searchHistory = useSearchHistory();
+  const rememberSearch = searchHistory.add;
+  const runSearch = useCallback(async (overrideType?: "song" | "artist" | "album", text = searchQuery) => {
+    const query = text.trim();
     if (!sourceId || !query) return;
+    rememberSearch(query);
     setLoading(true);
     setError("");
     setSearchActive(true);
@@ -1967,7 +1972,20 @@ function SourceBrowser({ active, selectedGroupId, selectedGroupName, customIcons
     } finally {
       setLoading(false);
     }
-  }, [sourceId, searchQuery, searchType, supportsTypedSearch, browseProfile]);
+  }, [sourceId, searchQuery, searchType, supportsTypedSearch, browseProfile, rememberSearch]);
+
+  const submitLink = () => {
+    rememberSearch(searchQuery);
+    void youtubeLink.submit();
+  };
+  // A past search picked from the list under a search box runs again. A YouTube link only
+  // goes back into the box: playing or downloading it is still to choose.
+  const pickSearch = (text: string, onRun?: () => void) => {
+    setSearchQuery(text);
+    if (!supportsSearch || (youtubeLinks && isYouTubeLink(text))) return;
+    void runSearch(undefined, text);
+    onRun?.();
+  };
 
   const clearSearch = useCallback(() => {
     setSearchQuery("");
@@ -2464,7 +2482,7 @@ function SourceBrowser({ active, selectedGroupId, selectedGroupName, customIcons
           onSubmit={(event) => {
             event.preventDefault();
             if (queryIsYouTube) {
-              void youtubeLink.submit();
+              submitLink();
               return;
             }
             if (!supportsSearch || !searchQuery.trim()) return;
@@ -2480,7 +2498,7 @@ function SourceBrowser({ active, selectedGroupId, selectedGroupName, customIcons
             customIcons={customIcons}
             disabled={deviceBlocked}
           />
-          <span className="main-search-field">
+          <SearchHistoryBox className="main-search-field" history={searchHistory} query={searchQuery} onPick={(text) => pickSearch(text, onSearch)}>
             <Search size={18} aria-hidden="true" />
             <input
               ref={searchInputRef}
@@ -2493,9 +2511,10 @@ function SourceBrowser({ active, selectedGroupId, selectedGroupName, customIcons
               aria-label={`Search ${activeSource?.name ?? "music"}`}
               aria-keyshortcuts="/"
               enterKeyHint="search"
+              autoComplete="off"
               disabled={!supportsSearch && !youtubeLinks}
             />
-          </span>
+          </SearchHistoryBox>
           {searchActive ? (
             <button type="button" onClick={clearSearch} className="browse-search-clear">Clear</button>
           ) : null}
@@ -2513,20 +2532,23 @@ function SourceBrowser({ active, selectedGroupId, selectedGroupName, customIcons
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (queryIsYouTube) void youtubeLink.submit();
+              if (queryIsYouTube) submitLink();
               else void runSearch();
             }}
             style={{ display: "flex", gap: 6 }}
           >
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(event) => changeQuery(event.target.value)}
-              placeholder={`Search ${activeSource?.name ?? ""}${youtubeLinks ? " or paste a YouTube link" : ""}`}
-              aria-label={`Search ${activeSource?.name ?? "music"}`}
-              aria-keyshortcuts="/"
-              enterKeyHint="search"
-            />
+            <SearchHistoryBox history={searchHistory} query={searchQuery} onPick={(text) => pickSearch(text)}>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => changeQuery(event.target.value)}
+                placeholder={`Search ${activeSource?.name ?? ""}${youtubeLinks ? " or paste a YouTube link" : ""}`}
+                aria-label={`Search ${activeSource?.name ?? "music"}`}
+                aria-keyshortcuts="/"
+                enterKeyHint="search"
+                autoComplete="off"
+              />
+            </SearchHistoryBox>
             {searchActive ? (
               <button type="button" onClick={clearSearch} className="browse-search-clear">Clear</button>
             ) : null}
