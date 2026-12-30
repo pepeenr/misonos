@@ -40,8 +40,15 @@ export interface DowntifyPairing {
   user?: { username?: string };
 }
 
+/** Downtify's answer to a download it skipped, for a song its library already has. */
+export interface DowntifyOwned {
+  status: "already_in_library";
+  filename?: string;
+}
+
 export class DowntifyError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `unreachable`: Downtify itself didn't answer (it's restarting, or the proxy did). */
+  constructor(message: string, readonly status: number, readonly unreachable = false) {
     super(message);
     this.name = "DowntifyError";
   }
@@ -76,14 +83,16 @@ export class DowntifyClient {
 
   /**
    * Downloads `song`, under `names` when given, and answers with its file name once
-   * it's on disk.
+   * it's on disk. With `skipOwned`, a song Downtify's library already has (the same
+   * video, or the same artist and title) isn't downloaded again (Downtify 3.12).
    */
-  download(song: DowntifySong, names?: SongNames): Promise<string> {
+  download(song: DowntifySong, names?: SongNames, skipOwned = false): Promise<string | DowntifyOwned> {
     const videoId = song.song_id && VIDEO_ID.test(song.song_id) ? song.song_id : undefined;
     const url = song.url || (videoId ? `https://www.youtube.com/watch?v=${videoId}` : "");
     const query = new URLSearchParams({ url, client_id: "misonos" });
-    return this.call<string>("POST", `/api/download/url?${query}`, {
-      body: downloadBody(song, videoId, names),
+    const body = downloadBody(song, videoId, names);
+    return this.call<string | DowntifyOwned>("POST", `/api/download/url?${query}`, {
+      body: skipOwned ? { ...body, skip_if_in_library: true } : body,
       timeoutMs: DOWNLOAD_TIMEOUT_MS
     });
   }
@@ -117,7 +126,7 @@ export class DowntifyClient {
               data = undefined;
             }
             if (status >= 400 || data === undefined) {
-              reject(new DowntifyError(errorDetail(data) ?? `Downtify answered ${status}`, status || 502));
+              reject(new DowntifyError(errorDetail(data) ?? `Downtify answered ${status}`, status || 502, data === undefined));
               return;
             }
             resolve(data as T);
@@ -126,7 +135,7 @@ export class DowntifyClient {
       );
       request.on("timeout", () => request.destroy(new DowntifyError("Downtify took too long to answer", 504)));
       request.on("error", (error) => {
-        reject(error instanceof DowntifyError ? error : new DowntifyError(`Can't reach Downtify: ${error.message}`, 502));
+        reject(error instanceof DowntifyError ? error : new DowntifyError(`Can't reach Downtify: ${error.message}`, 502, true));
       });
       request.end(body);
     });

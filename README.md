@@ -41,6 +41,7 @@ everything plays, and the gear opens Settings.
   starts from any song in Music or History.
 - A search box for any source. Paste a YouTube link there to play it right away, or to
   save it into Navidrome's "YouTube" playlist through [Downtify](https://github.com/henriquesebastiao/downtify).
+  A channel's link saves all its videos, skipping the ones already there.
 - The **queue** folds away, reorders by dragging, and plays from any row. Tracks can be
   favorited or removed, and the whole queue saved as a playlist.
 - **History**: every song any room played, by day, ready to play again or to start a

@@ -3,6 +3,7 @@ import type { SourceBrowseItem, SourceBrowseResponse, SourceTrackInfo } from "@m
 import type { YtmConfig } from "./config.js";
 import { getStreamUrl } from "./client.js";
 import { getTrackInfo } from "./ytmApi.js";
+import { listChannel } from "./channel.js";
 import { decodeId, encodeId } from "./ids.js";
 import { browse as runBrowse, runSearch as runTypedSearch } from "./browse.js";
 import { clearCookies, cookieAuthStatus, setCookiesFromPaste } from "./cookieAuth.js";
@@ -42,6 +43,10 @@ export function createServer(config: YtmConfig): http.Server {
         // stream=0: metadata only (the bridge enqueuing a playlist); the stream is found
         // when Sonos opens the track.
         return sendJson(response, 200, await resolveTrack(rawId, url.searchParams.get("stream") !== "0"));
+      }
+      if (request.method === "GET" && url.pathname === "/channel") {
+        // Every video of a channel, for the bridge to download (youtubeImport.ts).
+        return sendJson(response, 200, await listChannel(url.searchParams.get("url") ?? ""));
       }
       if (request.method === "GET" && url.pathname === "/auth/status") {
         // Personalized browse (Library/Supermix) and signed-in-only streams use

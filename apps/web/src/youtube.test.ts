@@ -1,6 +1,6 @@
 import type { YouTubeImportJob, YouTubeImportTrack } from "@misonos/sonos-protocol";
 import { describe, expect, it } from "vitest";
-import { describeImport, describeLink, isYouTubeLink } from "./youtube.js";
+import { describeChannel, describeImport, describeLink, isYouTubeLink, youtubeLinkKind } from "./youtube.js";
 
 function job(status: YouTubeImportJob["status"], tracks: YouTubeImportTrack[], extra: Partial<YouTubeImportJob> = {}): YouTubeImportJob {
   return { id: "j", url: "https://youtu.be/x", groupId: "g1", status, tracks, startedAt: "2026-11-03T10:00:00Z", ...extra };
@@ -25,6 +25,27 @@ describe("describeLink", () => {
     expect(describeLink("https://www.youtube.com/watch?v=aaaaaaaaaaa&list=RDaaaaaaaaaaa&start_radio=1", options))
       .toBe("Enter gets the song and the next 10 from its Mix, and plays them.");
     expect(describeLink("https://youtu.be/aaaaaaaaaaa", { ...options, play: false })).toBe("Enter gets it from YouTube into the YouTube playlist.");
+  });
+});
+
+describe("a channel", () => {
+  it("is told apart from a video, and described with its size", () => {
+    expect(youtubeLinkKind("https://youtube.com/@jazzhouse?si=x")).toBe("channel");
+    expect(youtubeLinkKind("https://www.youtube.com/channel/UCabc/videos")).toBe("channel");
+    expect(youtubeLinkKind("https://www.youtube.com/shorts/8h4xp8OREjs")).toBe("video");
+    expect(describeChannel("https://youtube.com/@jazzhouse", "YouTube", "Jazz House", 202))
+      .toBe("Enter downloads all 202 videos from “Jazz House” into the YouTube playlist, without playing them. Ones you already have are skipped, and Shorts are left out.");
+    expect(describeChannel("https://youtube.com/@jazzhouse/shorts", "YouTube"))
+      .toBe("Enter downloads every Short from the channel into the YouTube playlist, without playing them. Ones you already have are skipped.");
+  });
+
+  it("tells how its download goes, and how it ended", () => {
+    const channel = { name: "Jazz House", total: 202, saved: 10, already: 2, failed: 1, lastError: "Video unavailable" };
+    const now: YouTubeImportTrack[] = [{ title: "Tired", status: "downloading" }];
+    expect(describeImport(job("running", now, { channel }), "YouTube")).toBe("Jazz House: getting “Tired” (14 of 202)… 1 failed.");
+    expect(describeImport(job("running", now, { channel, stopping: true }), "YouTube")).toBe("Jazz House: stopping after this video (14 of 202)…");
+    expect(describeImport(job("stopped", now, { channel }), "YouTube"))
+      .toBe("Stopped at 13 of 202. Paste the channel again to go on. 10 new videos from Jazz House in the YouTube playlist. 2 were there already. 1 failed, the last with: Video unavailable.");
   });
 });
 

@@ -15,7 +15,7 @@ import { proxyStream } from "./streamProxy.js";
 import { subscribeMeter } from "./meter.js";
 import { serveArt } from "./artProxy.js";
 import { deleteSourceIcon, listSourceIcons, saveSourceIcon, serveSourceIcon } from "./sourceIcons.js";
-import { appendToSourcePlaylist, fetchSpotifyTrackArtist, isKnownSource, listSourceSettings, readDisabledSources, setSourceEnabled, sourceClearConfig, sourceConfig, sourceSaveConfig, SourceRequestError } from "./sources.js";
+import { appendToSourcePlaylist, fetchSpotifyTrackArtist, fetchYouTubeChannel, isKnownSource, listSourceSettings, readDisabledSources, setSourceEnabled, sourceClearConfig, sourceConfig, sourceSaveConfig, SourceRequestError } from "./sources.js";
 import { YouTubeImporter, YouTubeImportError } from "./youtubeImport.js";
 import path from "node:path";
 
@@ -182,6 +182,7 @@ export function createServer(service: SonosService, config: BridgeConfig, store:
       sendEvent({ type: "now-playing", payload: nowPlaying, at: new Date().toISOString() });
       return nowPlaying;
     },
+    listChannel: fetchYouTubeChannel,
     onChange: (job) => sendEvent({ type: "youtube-import", payload: job, at: new Date().toISOString() })
   });
 
@@ -724,6 +725,10 @@ export function createServer(service: SonosService, config: BridgeConfig, store:
           if (!body.url?.trim()) return json(response, { error: "Missing url" }, 400);
           const names = { artist: body.artist, title: body.title };
           return json(response, await youtube.start({ url: body.url.trim(), groupId: body.groupId || undefined, mode: body.mode, names }), 202);
+        }
+        if (request.method === "POST" && url.pathname === "/api/youtube/stop") {
+          const body = await readJson<{ id?: string }>(request);
+          return json(response, youtube.stop(body.id ?? ""));
         }
         if (request.method === "GET" && url.pathname === "/api/youtube/preview") {
           const link = url.searchParams.get("url")?.trim();

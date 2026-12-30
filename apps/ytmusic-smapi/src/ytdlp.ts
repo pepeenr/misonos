@@ -140,9 +140,9 @@ async function withRunSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function runYtDlp(args: string[], timeoutMs: number): Promise<string> {
+export function runYtDlp(args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(YTDLP, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(YTDLP, args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return reject(new YtDlpMissingError());
       if (error.killed) return reject(new Error(`yt-dlp took longer than ${timeoutMs / 1000}s`));

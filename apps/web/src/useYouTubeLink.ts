@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { YouTubeImportJob, YouTubeImportStatus, YouTubeLinkPreview } from "@misonos/sonos-protocol";
 import { bridgeApi } from "./api.js";
-import { describeLink, linkVideoId, visibleName, youtubeLinkKind } from "./youtube.js";
+import { describeChannel, describeLink, linkVideoId, visibleName, youtubeLinkKind } from "./youtube.js";
 
 // A YouTube link pasted into the search box: play it now, streamed through the YouTube
 // Music source and saved nowhere, or download it into Navidrome through Downtify. A
@@ -47,8 +47,10 @@ export interface YouTubeLinkController {
   setTitle: (title: string) => void;
   /** YouTube's own names, once Downtify has looked the video up. */
   preview: YouTubeLinkPreview | null;
-  /** The artist and title fields show: a single video, being downloaded. */
+  /** The artist field shows, being downloaded: for a single video, or all of a channel's. */
   namesOpen: boolean;
+  /** The title field shows too: a single video's. */
+  titleOpen: boolean;
   /** One line on what the button will do, or how the last try went. */
   note: YouTubeLinkNote | null;
   busy: boolean;
@@ -87,7 +89,8 @@ export function useYouTubeLink({ url, status, groupId, groupName, onJob, onStart
 
   const kind = url ? youtubeLinkKind(url) : undefined;
   const videoId = url ? linkVideoId(url) : undefined;
-  const namesOpen = Boolean(url) && action === "download" && kind === "video";
+  const titleOpen = Boolean(url) && action === "download" && kind === "video";
+  const namesOpen = titleOpen || (Boolean(url) && action === "download" && kind === "channel");
 
   // A new link starts over: its own fields, its own names. "Playing it on …" outlives
   // the box emptying; nothing else does.
@@ -96,7 +99,8 @@ export function useYouTubeLink({ url, status, groupId, groupName, onJob, onStart
     setTitle("");
     setPreview(null);
     setResult((current) => (!url && current?.tone === "info" ? current : null));
-    if (!url || youtubeLinkKind(url) !== "video") return undefined;
+    // A playlist and a Mix have nothing to look up; a channel has its name and size.
+    if (!url || !["video", "channel"].includes(youtubeLinkKind(url))) return undefined;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void bridgeApi.youtubePreview(url)
@@ -120,7 +124,7 @@ export function useYouTubeLink({ url, status, groupId, groupName, onJob, onStart
   // Why the chosen action can't happen, if it can't.
   let blocked: string | undefined;
   if (action === "play") {
-    if (!videoId) blocked = "Play takes a single video. Download gets the whole playlist.";
+    if (!videoId) blocked = `Play takes a single video. Download gets the whole ${kind === "channel" ? "channel" : "playlist"}.`;
     else if (!groupId) blocked = "Pick a Sonos room to play it on: this device can't play YouTube links.";
   } else if (!status?.paired) {
     blocked = "Pair MiSonos with Downtify in Settings → YouTube to download.";
@@ -130,7 +134,9 @@ export function useYouTubeLink({ url, status, groupId, groupName, onJob, onStart
   if (!url) hint = "";
   else if (blocked) hint = blocked;
   else if (action === "play") hint = `Plays it on ${groupName ?? "the room"} from YouTube, without saving it.`;
-  else {
+  else if (kind === "channel") {
+    hint = describeChannel(url, status?.playlist ?? "YouTube", visibleName(preview?.artist), preview?.videoCount);
+  } else {
     hint = describeLink(url, { play: Boolean(groupId), playlist: status?.playlist ?? "YouTube", mixSongs: status?.mixSongs ?? 0 });
     // YouTube's name is too long for a file or prints as nothing, and nothing typed
     // replaces it: say what the download is saved as instead.
@@ -162,7 +168,7 @@ export function useYouTubeLink({ url, status, groupId, groupName, onJob, onStart
         onStarted();
       } else {
         const names = namesOpen
-          ? { ...(artist.trim() ? { artist: artist.trim() } : {}), ...(title.trim() ? { title: title.trim() } : {}) }
+          ? { ...(artist.trim() ? { artist: artist.trim() } : {}), ...(titleOpen && title.trim() ? { title: title.trim() } : {}) }
           : {};
         onJob(await bridgeApi.importYouTube({ url, groupId, ...names }));
         setResult(null);
@@ -174,7 +180,7 @@ export function useYouTubeLink({ url, status, groupId, groupName, onJob, onStart
     } finally {
       setBusy(false);
     }
-  }, [url, busy, blocked, action, groupId, groupName, namesOpen, artist, title, onJob, onStarted]);
+  }, [url, busy, blocked, action, groupId, groupName, namesOpen, titleOpen, artist, title, onJob, onStarted]);
 
   return {
     url,
@@ -186,6 +192,7 @@ export function useYouTubeLink({ url, status, groupId, groupName, onJob, onStart
     setTitle: (value) => { setTitle(value); setResult(null); },
     preview,
     namesOpen,
+    titleOpen,
     note,
     busy,
     submit,

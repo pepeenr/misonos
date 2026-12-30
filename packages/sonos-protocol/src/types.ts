@@ -546,13 +546,41 @@ export interface YouTubeImportJob {
   url: string;
   /** Unset: the songs are only saved, not played. */
   groupId?: string;
-  status: "resolving" | "running" | "done" | "failed";
+  status: "resolving" | "running" | "done" | "stopped" | "failed";
+  /** Every song of the link; for a channel (see `channel`) only the one being got now. */
   tracks: YouTubeImportTrack[];
+  /** Set for a channel, once its videos are listed. */
+  channel?: YouTubeChannelProgress;
+  /** Stop was pressed: it ends after the current song. */
+  stopping?: boolean;
   error?: string;
   /** Something worth saying that didn't stop the import, e.g. a Mix that couldn't be read. */
   note?: string;
   startedAt: string;
   finishedAt?: string;
+}
+
+/**
+ * How a channel's download is going, in counts: a channel can have thousands of videos,
+ * too many to send with every step.
+ */
+export interface YouTubeChannelProgress {
+  name?: string;
+  /** Videos to get. */
+  total: number;
+  /** Newly downloaded. */
+  saved: number;
+  /** In the library already, so not downloaded again. */
+  already: number;
+  failed: number;
+  /** What the last failed one failed with. */
+  lastError?: string;
+}
+
+/** A channel's videos, as the YouTube Music source lists them. */
+export interface YouTubeChannelVideos {
+  name?: string;
+  videos: Array<{ id: string; title: string; durationSeconds?: number }>;
 }
 
 /** A song's own artist and title, given instead of YouTube's. */
@@ -563,10 +591,12 @@ export interface YouTubeSongNames {
 
 /** What a pasted YouTube link is, for the play-or-download choice under the search box. */
 export interface YouTubeLinkPreview {
-  kind: "video" | "playlist" | "mix";
+  kind: "video" | "playlist" | "mix" | "channel";
   /** The video the link points at, which Play plays. Unset for a playlist link with no video in it. */
   videoId?: string;
-  /** YouTube's own title and channel, when Downtify could look the video up. */
+  /** How many videos a channel link brings, when they could be listed. */
+  videoCount?: number;
+  /** YouTube's own title and channel, when they could be looked up. A channel link has only the channel. */
   title?: string;
   artist?: string;
   durationSeconds?: number;

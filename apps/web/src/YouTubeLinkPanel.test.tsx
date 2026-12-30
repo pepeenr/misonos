@@ -86,6 +86,18 @@ describe("the YouTube link panel", () => {
     expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
   });
 
+  it("downloads a channel, with an artist for all of it but no title", async () => {
+    const channel = "https://youtube.com/@jazzhousestudio";
+    preview = { kind: "channel", artist: "Jazz House", videoCount: 202 };
+    render(<Harness />);
+    paste(channel);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Enter downloads all 202 videos from “Jazz House”"));
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Artist" }), { target: { value: "jazzhousestudio" } });
+    fireEvent.click(screen.getByRole("button", { name: "Download the link" }));
+    await waitFor(() => expect(posts("/api/youtube/import")).toEqual([{ url: channel, groupId: "g1", artist: "jazzhousestudio" }]));
+  });
+
   it("sends no names when the fields are left empty, so YouTube's are kept", async () => {
     render(<Harness />);
     paste(VIDEO);

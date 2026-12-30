@@ -60,6 +60,14 @@ describe("DowntifyClient", () => {
     expect(JSON.parse(request.body)).toEqual({ youtube_id: "aaaaaaaaaaa" });
   });
 
+  it("asks to skip a song the library has, and tells a real answer from no Downtify", async () => {
+    const fake = await fakeDowntify(({ body }) => body ? { status: 200, body: JSON.stringify({ status: "already_in_library", filename: "a.opus" }) } : { status: 502, body: "Bad Gateway" });
+    const client = new DowntifyClient({ url: fake.url }, "dtfy_1_secret");
+    expect(await client.download({ song_id: "aaaaaaaaaaa" }, undefined, true)).toMatchObject({ status: "already_in_library" });
+    expect(JSON.parse(fake.seen[0].body)).toEqual({ youtube_id: "aaaaaaaaaaa", skip_if_in_library: true });
+    await expect(client.resolve("https://youtu.be/aaaaaaaaaaa")).rejects.toMatchObject({ status: 502, unreachable: true });
+  });
+
   it("sends a named download as the song itself, still pinned to the video", async () => {
     const fake = await fakeDowntify(() => ({ status: 200, body: JSON.stringify("jazzhousestudio/unknown/jazzhousestudio - Tired.opus") }));
     const client = new DowntifyClient({ url: fake.url }, "dtfy_1_secret");
@@ -112,7 +120,7 @@ describe("DowntifyClient", () => {
     const client = new DowntifyClient({ url: fake.url });
 
     await expect(client.pair("000000", "MiSonos")).rejects.toEqual(new DowntifyError("Wrong or expired pairing code", 401));
-    await expect(client.resolve("https://youtu.be/aaaaaaaaaaa")).rejects.toEqual(new DowntifyError("Downtify answered 503", 503));
+    await expect(client.resolve("https://youtu.be/aaaaaaaaaaa")).rejects.toEqual(new DowntifyError("Downtify answered 503", 503, true));
     expect(JSON.parse(fake.seen[0].body)).toEqual({ code: "000000", device_name: "MiSonos", platform: "misonos" });
   });
 });
