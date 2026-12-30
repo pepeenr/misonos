@@ -297,6 +297,16 @@ describe("App", () => {
     fireEvent.submit(musicBox.closest("form")!);
     await waitFor(() => expect(searches).toHaveLength(2));
     expect(searches[1]).toContain("q=wharf%20rat");
+
+    // Both are remembered on this device; picking one searches for it again.
+    fireEvent.change(musicBox, { target: { value: "" } });
+    fireEvent.focus(musicBox);
+    const recent = within(screen.getByRole("group", { name: "Recent searches" }));
+    expect(recent.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["wharf rat", "ripple"]);
+    fireEvent.click(recent.getByRole("button", { name: "ripple" }));
+    await waitFor(() => expect(searches).toHaveLength(3));
+    expect(searches[2]).toContain("q=ripple");
+    expect(musicBox).toHaveValue("ripple");
   });
 
   it("searches for a pasted YouTube link like anything else while YouTube Music is off", async () => {
