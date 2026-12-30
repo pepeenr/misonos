@@ -1,4 +1,4 @@
-import { AudioLines, Blend, Check, ChevronDown, ChevronUp, Gauge, GripVertical, Heart, Info, ListEnd, ListPlus, LogIn, Minus, Moon, MoreHorizontal, Pause, Pin, Play, Plus, RadioTower, RefreshCw, Repeat, Repeat1, RotateCcw, Search, Settings, Shuffle, SkipBack, SkipForward, Star, Trash2, Upload, Volume2, VolumeX, X } from "lucide-react";
+import { AudioLines, Blend, Check, ChevronDown, ChevronUp, Gauge, GripVertical, Heart, Info, ListEnd, ListPlus, LogIn, Minus, Moon, MoreHorizontal, Pause, Pin, Play, Plus, RadioTower, RefreshCw, Repeat, Repeat1, RotateCcw, Search, Settings, Shuffle, SkipBack, SkipForward, Square, Star, Trash2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { Fragment, lazy, Suspense, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { BridgeSnapshot, EqPayload, EqPreset, EqPresetValues, EqState, Favorite, NowPlaying, PlaybackState, PlayHistoryChange, QueueItem, RepeatMode, SonosGroup, SonosZone, SourceBrowseItem, SourceDescriptor, TransportAction, VolumeState, YouTubeImportJob, YouTubeImportStatus } from "@misonos/sonos-protocol";
@@ -123,7 +123,7 @@ export function App() {
   const [youtubeJob, setYoutubeJob] = useState<YouTubeImportJob | null>(null);
   // Each song an import adds lands in the YouTube playlist: the playlists card reloads.
   const [playlistsReload, setPlaylistsReload] = useState(0);
-  const youtubeAdded = youtubeJob?.tracks.filter((track) => track.status === "playing" || track.status === "queued" || track.status === "saved").length ?? 0;
+  const youtubeAdded = youtubeJob?.channel ? youtubeJob.channel.saved + youtubeJob.channel.already : youtubeJob?.tracks.filter((track) => track.status === "playing" || track.status === "queued" || track.status === "saved").length ?? 0;
   useEffect(() => {
     if (youtubeAdded === 0) return;
     forgetPlaylists();
@@ -444,6 +444,16 @@ export function App() {
     if (event.type === "history") setHistoryChange(event.payload);
     if (event.type === "error") setMessage(event.message);
   }, () => setMessage("Bridge event stream disconnected")), [applySnapshot, applyVolumes, selectedGroup?.id]);
+
+  // One already going when the app opens (a channel takes hours): show it, so it can be stopped.
+  useEffect(() => {
+    void bridgeApi.youtubeImports()
+      .then((jobs) => {
+        const running = Array.isArray(jobs) ? jobs.find((job) => !job.finishedAt) : undefined;
+        if (running) setYoutubeJob((current) => current ?? running);
+      })
+      .catch(() => undefined);
+  }, []);
 
   // A finished import's line goes after a while; a failed one stays until dismissed.
   useEffect(() => {
@@ -1870,12 +1880,24 @@ function SourceBrowser({ active, selectedGroupId, selectedGroupName, customIcons
     ? {
         text: describeImport(youtubeJob, youtube?.playlist ?? "YouTube"),
         tone: youtubeJob.status === "failed" ? "error" : "info",
-        dismissable: youtubeJob.status === "done" || youtubeJob.status === "failed"
+        dismissable: youtubeJob.status !== "resolving" && youtubeJob.status !== "running",
+        stoppable: youtubeJob.status === "running" && Boolean(youtubeJob.channel) && !youtubeJob.stopping
       }
     : null;
   const youtubeLineView = youtubeLine ? (
     <p className={`youtube-import-line ${youtubeLine.tone}`} role="status">
       <span>{youtubeLine.text}</span>
+      {youtubeLine.stoppable && youtubeJob ? (
+        <button
+          type="button"
+          className="icon-button compact"
+          aria-label="Stop the download"
+          title="Stop the download"
+          onClick={() => void bridgeApi.stopYouTubeImport(youtubeJob.id).then(onYouTubeJob).catch(() => undefined)}
+        >
+          <Square size={14} />
+        </button>
+      ) : null}
       {youtubeLine.dismissable ? (
         <button type="button" className="icon-button compact" aria-label="Dismiss" onClick={() => onYouTubeJob(null)}>
           <X size={14} />

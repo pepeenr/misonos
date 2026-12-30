@@ -6,7 +6,7 @@ import { visibleName } from "./youtube.js";
 
 /** The play-or-download choice for a pasted link, drawn under the search box. */
 export function YouTubeLinkPanel({ controller }: { controller: YouTubeLinkController }) {
-  const { url, action, note, busy, namesOpen, preview } = controller;
+  const { url, action, note, busy, namesOpen, titleOpen, preview } = controller;
   const noteLine = note ? (
     <p className={`youtube-import-line ${note.tone}`} role="status">
       <span>{note.text}</span>
@@ -59,17 +59,19 @@ export function YouTubeLinkPanel({ controller }: { controller: YouTubeLinkContro
               maxLength={200}
             />
           </label>
-          <label>
-            <span>Title</span>
-            <input
-              type="text"
-              value={controller.title}
-              onChange={(event) => controller.setTitle(event.target.value)}
-              placeholder={shortened?.title ?? visibleName(preview?.title) ?? "YouTube's title"}
-              autoComplete="off"
-              maxLength={200}
-            />
-          </label>
+          {titleOpen ? (
+            <label>
+              <span>Title</span>
+              <input
+                type="text"
+                value={controller.title}
+                onChange={(event) => controller.setTitle(event.target.value)}
+                placeholder={shortened?.title ?? visibleName(preview?.title) ?? "YouTube's title"}
+                autoComplete="off"
+                maxLength={200}
+              />
+            </label>
+          ) : null}
         </div>
       ) : null}
       {noteLine}

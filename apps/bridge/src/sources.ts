@@ -1,4 +1,4 @@
-import type { SourceBrowseItem, SourceBrowseResponse, SourceDescriptor, SourceSetting, SourceTrackInfo } from "@misonos/sonos-protocol";
+import type { SourceBrowseItem, SourceBrowseResponse, SourceDescriptor, SourceSetting, SourceTrackInfo, YouTubeChannelVideos } from "@misonos/sonos-protocol";
 import type { Store } from "./store/index.js";
 
 interface SourceConfig {
@@ -94,6 +94,8 @@ const BROWSE_TIMEOUT_MS = 30000;
 // Resolving a YouTube Music stream runs yt-dlp (2-5 s) and can then sit out YouTube's
 // pre-roll ad before the URL plays, so a track gets the same headroom.
 const TRACK_TIMEOUT_MS = 30000;
+// Listing a channel pages through all its videos, 30 to a request: thousands take 30 s or more.
+const CHANNEL_TIMEOUT_MS = 200_000;
 const infoCache = new Map<string, SourceDescriptor>();
 
 export function listSourceConfigs(): SourceConfig[] {
@@ -291,6 +293,13 @@ async function relayJson(target: URL, init?: RequestInit): Promise<SourceReply> 
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Every video of a YouTube channel, newest first (the YouTube Music source runs yt-dlp). */
+export async function fetchYouTubeChannel(channelUrl: string): Promise<YouTubeChannelVideos> {
+  const target = new URL("/channel", requireConfig("youtube-music").baseUrl);
+  target.searchParams.set("url", channelUrl);
+  return fetchJson<YouTubeChannelVideos>(target, undefined, CHANNEL_TIMEOUT_MS);
 }
 
 async function fetchInfo(config: SourceConfig): Promise<SourceDescriptor> {

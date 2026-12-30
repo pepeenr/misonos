@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { NowPlaying, PlaybackMode, SourceBrowseItem, YouTubeImportJob, YouTubeImportStatus, YouTubeLinkPreview, YouTubeSongNames } from "@misonos/sonos-protocol";
-import { DowntifyClient, DowntifyError, type DowntifyEndpoint, type DowntifyPairing, type DowntifySong } from "./downtify.js";
+import type { NowPlaying, PlaybackMode, SourceBrowseItem, YouTubeChannelProgress, YouTubeChannelVideos, YouTubeImportJob, YouTubeImportStatus, YouTubeImportTrack, YouTubeLinkPreview, YouTubeSongNames } from "@misonos/sonos-protocol";
+import { SourceRequestError } from "./sources.js";
+import { DowntifyClient, DowntifyError, type DowntifyEndpoint, type DowntifyOwned, type DowntifyPairing, type DowntifySong } from "./downtify.js";
 
 // Paste a YouTube link, hear it on the speakers. Downtify downloads each song into the
 // Navidrome library; once Navidrome has it, MiSonos adds it to one Navidrome playlist
 // ("YouTube") and plays it from Navidrome like any other track. The first song plays as
 // soon as it's in, and the rest join the queue behind it as they arrive.
+//
+// A channel is only saved, never played: it can be hundreds of videos and take hours.
+// Videos the library already has are skipped, so pasting it again picks up where a
+// stopped download left off, or gets what's new.
 
 // How long a downloaded song may take to show up in Navidrome's search: Downtify asks
 // Navidrome to scan, and Navidrome's own file watcher would notice it too.
@@ -19,6 +24,10 @@ const KEEP_JOBS = 10;
 export const MIX_SONGS = 10;
 // A song's length in Navidrome can be a second or two off YouTube's.
 const DURATION_SLACK_S = 3;
+// Downtify updates itself every night, so a long channel download can find it gone for a
+// few minutes: wait this often, this long, before giving the rest up.
+const UNREACHABLE_TRIES = 20;
+const UNREACHABLE_WAIT_MS = 30_000;
 const YOUTUBE_HOSTS = /(^|\.)(youtube\.com|youtu\.be)$/i;
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 // The longest file or folder name Downtify can write, in UTF-8 bytes: Linux allows 255,
@@ -36,7 +45,7 @@ export interface DowntifyApi {
   pair(code: string, deviceName: string): Promise<DowntifyPairing>;
   resolve(link: string): Promise<DowntifySong[]>;
   similar(artist: string, track: string, limit: number): Promise<DowntifySong[]>;
-  download(song: DowntifySong, names?: YouTubeSongNames): Promise<string>;
+  download(song: DowntifySong, names?: YouTubeSongNames, skipOwned?: boolean): Promise<string | DowntifyOwned>;
 }
 
 export interface YouTubeImporterOptions {
@@ -52,10 +61,13 @@ export interface YouTubeImporterOptions {
   addToPlaylist: (trackIds: string[]) => Promise<unknown>;
   /** Streams a YouTube video on a group, saving nothing (the YouTube Music source). */
   playVideo?: (videoId: string, groupId: string, mode: PlaybackMode) => Promise<NowPlaying>;
+  /** Every video of a channel. */
+  listChannel?: (url: string) => Promise<YouTubeChannelVideos>;
   onChange: (job: YouTubeImportJob) => void;
   client?: (endpoint: DowntifyEndpoint, token?: string) => DowntifyApi;
   findTimeoutMs?: number;
   findPollMs?: number;
+  unreachableWaitMs?: number;
 }
 
 interface SavedPairing {
@@ -115,14 +127,19 @@ export class YouTubeImporter {
 
   /**
    * Starts getting a link's songs; the job reports its progress through onChange. A
-   * single video can be saved under an artist and title of its own (`names`).
+   * single video can be saved under an artist and title of its own (`names`), and a
+   * channel's videos under an artist.
    */
   async start(request: { url: string; groupId?: string; mode?: PlaybackMode; names?: YouTubeSongNames }): Promise<YouTubeImportJob> {
     const endpoint = this.requireEndpoint();
     if (!isYouTubeLink(request.url)) throw new YouTubeImportError("That isn't a YouTube link", 400);
+    const link = youtubeLink(request.url);
     const names = givenNames(request.names);
     if (names) {
-      if (youtubeLink(request.url).kind !== "video") {
+      if (link.kind === "channel" && names.title) {
+        throw new YouTubeImportError("A channel's videos can share an artist, but not a title", 400);
+      }
+      if (link.kind !== "video" && link.kind !== "channel") {
         throw new YouTubeImportError("Only a single video can be saved under an artist and title of its own", 400);
       }
       const fileName = [names.artist, names.title].filter(Boolean).join(" - ");
@@ -130,21 +147,39 @@ export class YouTubeImporter {
     }
     const pairing = await this.readPairing();
     if (!pairing) throw new YouTubeImportError("Pair MiSonos with Downtify in Settings first", 409);
+    if (link.kind === "channel" && this.jobs.some((job) => !job.finishedAt && youtubeLink(job.url).resolve === link.resolve)) {
+      throw new YouTubeImportError("That channel is being downloaded already", 409);
+    }
     const job: YouTubeImportJob = {
       id: randomUUID(),
       url: request.url,
-      groupId: request.groupId,
+      groupId: link.kind === "channel" ? undefined : request.groupId,
       status: "resolving",
       tracks: [],
       startedAt: new Date().toISOString()
     };
     this.jobs.unshift(job);
-    this.jobs.splice(KEEP_JOBS);
+    // A long one still running stays listed, so it can be stopped.
+    const dropped = this.jobs.splice(KEEP_JOBS).filter((old) => !old.finishedAt);
+    this.jobs.push(...dropped);
     const mode = request.mode === "end" ? "end" : "replace";
     // As it starts: the run goes on changing `job` itself.
     const reply = structuredClone(job);
-    void this.run(job, this.client(endpoint, pairing.token), mode, names);
+    const client = this.client(endpoint, pairing.token);
+    void (link.kind === "channel" ? this.runChannel(job, client, link.resolve, names) : this.run(job, client, mode, names));
     return reply;
+  }
+
+  /** Ends a channel's download after the video it's on; what's saved stays. */
+  stop(id: string): YouTubeImportJob {
+    const job = this.jobs.find((candidate) => candidate.id === id);
+    if (!job) throw new YouTubeImportError("That download is gone", 404);
+    if (youtubeLink(job.url).kind !== "channel") throw new YouTubeImportError("Only a channel's download can be stopped", 400);
+    if (!job.finishedAt && !job.stopping) {
+      job.stopping = true;
+      this.emit(job);
+    }
+    return structuredClone(job);
   }
 
   /**
@@ -155,6 +190,10 @@ export class YouTubeImporter {
   async preview(url: string): Promise<YouTubeLinkPreview> {
     if (!isYouTubeLink(url)) throw new YouTubeImportError("That isn't a YouTube link", 400);
     const link = youtubeLink(url);
+    if (link.kind === "channel") {
+      const channel = await this.options.listChannel?.(link.resolve).catch(() => undefined);
+      return { kind: "channel", ...(channel ? { artist: channel.name, videoCount: channel.videos.length } : {}) };
+    }
     const preview: YouTubeLinkPreview = { kind: link.kind, videoId: videoIdOf(url) };
     const pairing = this.options.endpoint && link.kind === "video" ? await this.readPairing() : undefined;
     if (!this.options.endpoint || !pairing) return preview;
@@ -184,7 +223,7 @@ export class YouTubeImporter {
     if (!this.options.playVideo) throw new YouTubeImportError("Playing YouTube links isn't set up", 503);
     if (!request.groupId) throw new YouTubeImportError("Pick a Sonos room to play it on", 400);
     const videoId = videoIdOf(request.url);
-    if (!videoId) throw new YouTubeImportError("Play takes a single video; Download gets the whole playlist", 400);
+    if (!videoId) throw new YouTubeImportError("Play takes a single video; Download gets the whole playlist or channel", 400);
     try {
       return await this.options.playVideo(videoId, request.groupId, request.mode === "end" ? "end" : "replace");
     } catch (error) {
@@ -208,29 +247,7 @@ export class YouTubeImporter {
         try {
           track.status = "downloading";
           this.emit(job);
-          // A playlist lists its songs as the playlist names them; the download is
-          // tagged from the video's own details, and that's what Navidrome will show.
-          const own = songs.length > 1 ? (await client.resolve(watchUrl(listed)).catch(() => []))[0] : undefined;
-          const song: DowntifySong = { ...listed, ...own };
-          // The names asked for, or YouTube's own unless they don't fit in a file name.
-          const saved = namesToSave(song, asked);
-          if (saved.shortened) job.note ??= `YouTube's name for a song was too long for a file, so it's saved as “${saved.names.artist ?? artistOf(song)} - ${saved.names.title ?? song.name}”.`;
-          const named: DowntifySong = {
-            ...song,
-            name: saved.names.title ?? song.name,
-            artists: saved.names.artist ? [saved.names.artist] : song.artists
-          };
-          track.title = named.name || track.title;
-          track.artist = artistOf(named) ?? track.artist;
-          this.emit(job);
-          await client.download(song, saved.names.artist || saved.names.title ? saved.names : undefined);
-          track.status = "finding";
-          this.emit(job);
-          const trackId = await this.find(named);
-          // A song that plays but missed the playlist is still worth having: say so once.
-          await this.options.addToPlaylist([trackId]).catch((error: unknown) => {
-            job.note ??= `Couldn't add songs to the ${this.options.playlist} playlist: ${errorText(error)}.`;
-          });
+          const { trackId } = await this.fetchSong(job, track, client, listed, { asked, resolveOwn: songs.length > 1 });
           if (!job.groupId) {
             track.status = "saved";
           } else {
@@ -255,6 +272,116 @@ export class YouTubeImporter {
     this.emit(job);
   }
 
+  // Saves a channel's videos one after the other, newest first, reporting in counts.
+  private async runChannel(job: YouTubeImportJob, client: DowntifyApi, url: string, asked?: YouTubeSongNames): Promise<void> {
+    this.emit(job);
+    try {
+      if (!this.options.listChannel) throw new YouTubeImportError("Listing a channel's videos isn't set up", 503);
+      const listing = await this.options.listChannel(url);
+      if (listing.videos.length === 0) throw new YouTubeImportError("That channel has no videos to download", 404);
+      const progress: YouTubeChannelProgress = { name: listing.name, total: listing.videos.length, saved: 0, already: 0, failed: 0 };
+      job.channel = progress;
+      job.status = "running";
+      for (const video of listing.videos) {
+        if (job.stopping) break;
+        const track: YouTubeImportTrack = { title: video.title || video.id, artist: asked?.artist ?? listing.name, status: "downloading" };
+        job.tracks = [track];
+        this.emit(job);
+        const listed: DowntifySong = {
+          song_id: video.id,
+          name: video.title,
+          artists: listing.name ? [listing.name] : undefined,
+          duration: video.durationSeconds,
+          url: watchUrl({ song_id: video.id })
+        };
+        try {
+          const { owned } = await this.whileUnreachable(job, () => this.fetchSong(job, track, client, listed, { asked, resolveOwn: true, skipOwned: true }));
+          track.status = "saved";
+          if (owned) progress.already += 1;
+          else progress.saved += 1;
+        } catch (error) {
+          // Not this video's fault, and the rest would fail the same way.
+          if (error instanceof DowntifyError && error.unreachable) {
+            if (job.stopping) break;
+            throw error;
+          }
+          track.status = "failed";
+          track.error = errorText(error);
+          progress.failed += 1;
+          progress.lastError = track.error;
+        }
+      }
+      const reached = progress.saved + progress.already + progress.failed;
+      if (reached < progress.total) job.status = "stopped";
+      else if (progress.failed === progress.total) {
+        job.status = "failed";
+        job.error = progress.lastError;
+      } else job.status = "done";
+    } catch (error) {
+      job.status = "failed";
+      job.error = error instanceof SourceRequestError ? error.detail ?? error.message : errorText(error);
+    }
+    job.finishedAt = new Date().toISOString();
+    this.emit(job);
+  }
+
+  // Tries again while Downtify is away, unless the download is stopped meanwhile.
+  private async whileUnreachable<T>(job: YouTubeImportJob, attempt: () => Promise<T>): Promise<T> {
+    for (let tries = 1; ; tries += 1) {
+      try {
+        return await attempt();
+      } catch (error) {
+        const away = error instanceof DowntifyError && error.unreachable;
+        if (!away || job.stopping || tries >= UNREACHABLE_TRIES) throw error;
+        await sleep(this.options.unreachableWaitMs ?? UNREACHABLE_WAIT_MS);
+      }
+    }
+  }
+
+  // Downloads one song, waits for Navidrome to have it, and adds it to the playlist.
+  private async fetchSong(
+    job: YouTubeImportJob,
+    track: YouTubeImportTrack,
+    client: DowntifyApi,
+    listed: DowntifySong,
+    options: { asked?: YouTubeSongNames; resolveOwn: boolean; skipOwned?: boolean }
+  ): Promise<{ trackId: string; owned: boolean }> {
+    // A playlist lists its songs as the playlist names them; the download is
+    // tagged from the video's own details, and that's what Navidrome will show.
+    const own = options.resolveOwn ? (await client.resolve(watchUrl(listed)).catch(() => []))[0] : undefined;
+    const song: DowntifySong = { ...listed, ...own };
+    // The names asked for, or YouTube's own unless they don't fit in a file name.
+    const saved = namesToSave(song, options.asked);
+    if (saved.shortened) job.note ??= `YouTube's name for a song was too long for a file, so it's saved as “${saved.names.artist ?? artistOf(song)} - ${saved.names.title ?? song.name}”.`;
+    const named: DowntifySong = {
+      ...song,
+      name: saved.names.title ?? song.name,
+      artists: saved.names.artist ? [saved.names.artist] : song.artists
+    };
+    track.title = named.name || track.title;
+    track.artist = artistOf(named) ?? track.artist;
+    this.emit(job);
+    const names = saved.names.artist || saved.names.title ? saved.names : undefined;
+    const answer = options.skipOwned ? await client.download(song, names, true) : await client.download(song, names);
+    const owned = typeof answer !== "string";
+    track.status = "finding";
+    this.emit(job);
+    let trackId: string;
+    try {
+      // An owned song is in Navidrome already, if under these names: no need to wait.
+      trackId = await this.find(named, owned ? 0 : undefined);
+    } catch (error) {
+      // Saved earlier under other names. It's there, which is what was asked for.
+      if (owned) return { trackId: "", owned };
+      throw error;
+    }
+    // A song that plays but missed the playlist is still worth having: say so once.
+    await this.options.addToPlaylist([trackId]).catch((error: unknown) => {
+      job.note ??= `Couldn't add songs to the ${this.options.playlist} playlist: ${errorText(error)}.`;
+    });
+    return { trackId, owned };
+  }
+
   // The linked song, then what YouTube Music's radio plays after it. Downtify finds the
   // radio from the artist and title, so it can differ a little from the Mix on YouTube.
   private async withMix(client: DowntifyApi, seed: DowntifySong, job: YouTubeImportJob): Promise<DowntifySong[]> {
@@ -270,10 +397,10 @@ export class YouTubeImporter {
   }
 
   // Waits for Navidrome to list the downloaded song, and answers with its track id.
-  private async find(song: DowntifySong): Promise<string> {
+  private async find(song: DowntifySong, timeoutMs = this.options.findTimeoutMs ?? FIND_TIMEOUT_MS): Promise<string> {
     const title = song.name?.trim();
     if (!title) throw new Error("Downtify gave the song no title to look for");
-    const deadline = Date.now() + (this.options.findTimeoutMs ?? FIND_TIMEOUT_MS);
+    const deadline = Date.now() + timeoutMs;
     for (;;) {
       const items = await this.options.search(title).catch(() => [] as SourceBrowseItem[]);
       const match = pickTrack(items, song);
@@ -323,18 +450,31 @@ export function isYouTubeLink(text: string): boolean {
  * What a link is, and the link to ask Downtify about. A video opened from a playlist
  * (watch?v=…&list=PL…) means the playlist; Downtify alone would take just the video.
  * A Mix (list=RD…, YouTube's endless radio for a song) is the song and what follows it.
+ * A channel is its videos and past live streams, or just the tab linked to (/shorts).
  */
-export function youtubeLink(text: string): { kind: "video" | "playlist" | "mix"; resolve: string } {
+export function youtubeLink(text: string): { kind: "video" | "playlist" | "mix" | "channel"; resolve: string } {
   const url = new URL(text.trim());
   const list = url.searchParams.get("list");
   const video = videoIdOf(text);
-  if (!list) return { kind: "video", resolve: text.trim() };
+  if (!list) {
+    const channel = channelLink(url);
+    return channel ? { kind: "channel", resolve: channel } : { kind: "video", resolve: text.trim() };
+  }
   if (isRadioMix(list)) {
     // A song's own Mix is "RD" + its video id.
     const seed = video || (/^RD[A-Za-z0-9_-]{11}$/.test(list) ? list.slice(2) : undefined);
     return seed ? { kind: "mix", resolve: `https://www.youtube.com/watch?v=${seed}` } : { kind: "video", resolve: text.trim() };
   }
   return { kind: "playlist", resolve: `https://www.youtube.com/playlist?list=${encodeURIComponent(list)}` };
+}
+
+// youtube.com/@handle, /channel/UC…, /c/name or /user/name, whatever tab it's open on.
+function channelLink(url: URL): string | undefined {
+  if (/youtu\.be$/i.test(url.hostname)) return undefined;
+  const match = /^\/(@[^/]+|(?:channel|c|user)\/[^/]+)(?:\/([^/]*))?/.exec(url.pathname);
+  if (!match) return undefined;
+  const tab = match[2] && ["videos", "streams", "shorts"].includes(match[2]) ? `/${match[2]}` : "";
+  return `https://www.youtube.com/${match[1]}${tab}`;
 }
 
 // "RD…" lists are generated radio; "RDCLAK5uy_…" ones are YouTube Music's curated playlists.

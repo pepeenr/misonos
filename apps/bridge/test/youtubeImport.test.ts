@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowPlaying, PlaybackMode, SourceBrowseItem, YouTubeImportJob, YouTubeSongNames } from "@misonos/sonos-protocol";
-import type { DowntifySong } from "../src/downtify.js";
+import { DowntifyError, type DowntifySong } from "../src/downtify.js";
 import { FALLBACK_ARTIST, isYouTubeLink, MIX_SONGS, namesToSave, pickTrack, videoIdOf, youtubeLink, YouTubeImporter, YouTubeImportError, type DowntifyApi } from "../src/youtubeImport.js";
 
 // A YouTube upload named with Hangul fillers ("ㅤ", three bytes each): too long for a file.
@@ -34,6 +34,18 @@ describe("youtubeLink", () => {
     expect(youtubeLink("https://www.youtube.com/playlist?list=RD_ltWsgnR9Gw").kind).toBe("mix");
     // YouTube Music's curated playlists start with RD too, but aren't radio.
     expect(youtubeLink("https://music.youtube.com/playlist?list=RDCLAK5uy_abc").kind).toBe("playlist");
+  });
+});
+
+describe("youtubeLink for a channel", () => {
+  it("knows each kind of channel link, on whatever tab", () => {
+    const resolve = (link: string) => youtubeLink(link);
+    expect(resolve("https://youtube.com/@jazzhousestudio?si=abc")).toEqual({ kind: "channel", resolve: "https://www.youtube.com/@jazzhousestudio" });
+    expect(resolve("https://m.youtube.com/@jazzhousestudio/featured")).toEqual({ kind: "channel", resolve: "https://www.youtube.com/@jazzhousestudio" });
+    expect(resolve("https://www.youtube.com/@jazzhousestudio/shorts")).toEqual({ kind: "channel", resolve: "https://www.youtube.com/@jazzhousestudio/shorts" });
+    expect(resolve("https://music.youtube.com/channel/UC4eYXhJI4-7wSWc8UNRwD4A")).toEqual({ kind: "channel", resolve: "https://www.youtube.com/channel/UC4eYXhJI4-7wSWc8UNRwD4A" });
+    expect(resolve("https://www.youtube.com/c/nprmusic/").resolve).toBe("https://www.youtube.com/c/nprmusic");
+    expect(resolve("https://www.youtube.com/shorts/8h4xp8OREjs").kind).toBe("video");
   });
 });
 
@@ -103,7 +115,7 @@ describe("YouTubeImporter", () => {
   });
 
   // Navidrome "has" a song once Downtify has downloaded it, after `lag` searches.
-  function setup(songs: DowntifySong[], options: { failDownload?: string; lag?: number; ownTitles?: Record<string, string>; mix?: DowntifySong[] | Error; playlistFails?: boolean; resolveFails?: boolean } = {}) {
+  function setup(songs: DowntifySong[], options: { failDownload?: string; lag?: number; ownTitles?: Record<string, string>; mix?: DowntifySong[] | Error; playlistFails?: boolean; resolveFails?: boolean; owned?: string[]; awayFor?: number; onDownload?: () => void | Promise<void> } = {}) {
     // Navidrome lists a song under the title it was saved with.
     const downloaded = new Map<string, DowntifySong>();
     const searches = new Map<string, number>();
@@ -114,6 +126,8 @@ describe("YouTubeImporter", () => {
     const events: YouTubeImportJob[] = [];
     const resolved: string[] = [];
     const similar: unknown[][] = [];
+    const listed: string[] = [];
+    let away = options.awayFor ?? 0;
     let tokenUsed: string | undefined;
     let finished: (job: YouTubeImportJob) => void = () => undefined;
     const done = new Promise<YouTubeImportJob>((resolve) => { finished = resolve; });
@@ -137,7 +151,13 @@ describe("YouTubeImporter", () => {
         if (options.mix instanceof Error) throw options.mix;
         return options.mix ?? [];
       },
-      download: async (song, names) => {
+      download: async (song, names, skipOwned) => {
+        await options.onDownload?.();
+        if (away > 0) {
+          away -= 1;
+          throw new DowntifyError("Downtify answered 502", 502, true);
+        }
+        if (skipOwned && options.owned?.includes(song.song_id ?? "")) return { status: "already_in_library" };
         downloads.push(names ? { song, names } : { song });
         if (song.song_id === options.failDownload) throw new Error("Video unavailable");
         downloaded.set(names?.title ?? song.name ?? "", song);
@@ -167,6 +187,10 @@ describe("YouTubeImporter", () => {
         if (options.playlistFails) throw new Error("Navidrome: HTTP 500");
         added.push(...trackIds);
       },
+      listChannel: async (url) => {
+        listed.push(url);
+        return { name: "Jazz House", videos: songs.map((song) => ({ id: song.song_id ?? "", title: song.name ?? "", durationSeconds: song.duration })) };
+      },
       onChange: (job) => {
         events.push(structuredClone(job));
         if (job.finishedAt) finished(structuredClone(job));
@@ -176,9 +200,10 @@ describe("YouTubeImporter", () => {
         return client;
       },
       findPollMs: 1,
-      findTimeoutMs: 200
+      findTimeoutMs: 200,
+      unreachableWaitMs: 1
     });
-    return { importer, downloads, added, plays, videoPlays, events, done, resolved, similar, tokenUsed: () => tokenUsed };
+    return { importer, downloads, added, plays, videoPlays, events, done, resolved, similar, listed, tokenUsed: () => tokenUsed };
   }
 
   it("pairs with a Downtify code and keeps the token", async () => {
@@ -324,6 +349,68 @@ describe("YouTubeImporter", () => {
     await expect(importer.start({ url: "https://youtu.be/8h4xp8OREjs", names: { title: "ㅤ".repeat(81) } })).rejects.toMatchObject({ status: 400 });
     // Empty fields are no names at all.
     await expect(importer.start({ url: "https://www.youtube.com/playlist?list=PLxyz", names: { artist: " ", title: "" } })).resolves.toMatchObject({ status: "resolving" });
+  });
+
+  const CHANNEL = "https://www.youtube.com/@jazzhouse";
+  const channelSongs = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"].map((id, index) => ({ song_id: id, name: `Song ${index + 1}`, artists: ["Jazz House"], duration: 200 + index }));
+
+  it("saves a channel's videos without playing them, past owned and failed ones", async () => {
+    const { importer, downloads, added, plays, events, listed, done } = setup(channelSongs, { owned: ["aaaaaaaaaaa"], failDownload: "bbbbbbbbbbb" });
+    await importer.pair("123456");
+
+    const started = await importer.start({ url: `${CHANNEL}?si=x`, groupId: "g1" });
+    expect(started.groupId).toBeUndefined();
+    const job = await done;
+
+    expect(listed).toEqual([CHANNEL]);
+    expect(downloads.map((entry) => entry.song.song_id)).toEqual(["bbbbbbbbbbb", "ccccccccccc"]);
+    expect(added).toEqual(["nd:ccccccccccc"]);
+    expect(plays).toEqual([]);
+    expect(job).toMatchObject({ status: "done", channel: { name: "Jazz House", total: 3, saved: 1, already: 1, failed: 1, lastError: "Video unavailable" } });
+    // Only the current song goes out with each step, not all of the channel.
+    expect(Math.max(...events.map((event) => event.tracks.length))).toBe(1);
+  });
+
+  it("saves a channel's videos under one artist, but not one title", async () => {
+    const { importer, downloads, done } = setup(channelSongs.slice(0, 1));
+    await importer.pair("123456");
+    await expect(importer.start({ url: CHANNEL, names: { title: "Mine" } })).rejects.toMatchObject({ status: 400 });
+    await importer.start({ url: CHANNEL, names: { artist: "jazzhousestudio" } });
+    await done;
+    expect(downloads[0].names).toEqual({ artist: "jazzhousestudio" });
+  });
+
+  it("stops a channel after the video it's on, and won't start the same one twice", async () => {
+    let finishDownload = () => {};
+    const downloading = new Promise<void>((resolve) => { finishDownload = resolve; });
+    const { importer, downloads, done } = setup(channelSongs, { onDownload: () => downloading });
+    await importer.pair("123456");
+    const { id } = await importer.start({ url: CHANNEL });
+    await expect(importer.start({ url: `${CHANNEL}/featured` })).rejects.toMatchObject({ status: 409 });
+    expect(importer.stop(id)).toMatchObject({ stopping: true });
+    finishDownload();
+    const job = await done;
+    expect(downloads).toHaveLength(1);
+    expect(job).toMatchObject({ status: "stopped", channel: { total: 3, saved: 1 } });
+    expect(() => importer.stop("nope")).toThrow(YouTubeImportError);
+  });
+
+  it("waits for Downtify while it restarts, and gives up when it stays away", async () => {
+    const back = setup(channelSongs, { awayFor: 3 });
+    await back.importer.pair("123456");
+    await back.importer.start({ url: CHANNEL });
+    expect(await back.done).toMatchObject({ status: "done", channel: { saved: 3, failed: 0 } });
+
+    const gone = setup(channelSongs, { awayFor: 1000 });
+    await gone.importer.pair("123456");
+    await gone.importer.start({ url: CHANNEL });
+    expect(await gone.done).toMatchObject({ status: "failed", error: "Downtify answered 502", channel: { failed: 0 } });
+  });
+
+  it("previews a channel with its name and how many videos it has", async () => {
+    const { importer } = setup(channelSongs);
+    expect(await importer.preview(CHANNEL)).toEqual({ kind: "channel", artist: "Jazz House", videoCount: 3 });
+    await expect(importer.playLink({ url: CHANNEL, groupId: "g1" })).rejects.toMatchObject({ status: 400 });
   });
 
   it("plays a link's video without downloading it", async () => {

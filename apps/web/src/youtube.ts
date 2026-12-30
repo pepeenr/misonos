@@ -1,4 +1,4 @@
-import type { YouTubeImportJob } from "@misonos/sonos-protocol";
+import type { YouTubeChannelProgress, YouTubeImportJob } from "@misonos/sonos-protocol";
 
 // A YouTube link pasted into the search box is got from YouTube instead of searched
 // for: Downtify downloads it into Navidrome and the bridge plays it (youtubeImport.ts).
@@ -17,11 +17,15 @@ export function isYouTubeLink(text: string): boolean {
 /**
  * What a link brings, as the bridge reads it (youtubeImport.ts youtubeLink): a video
  * opened from a playlist means the playlist, and a Mix (list=RD…) the song and what
- * YouTube Music's radio plays after it.
+ * YouTube Music's radio plays after it. A channel is all its videos.
  */
-export function youtubeLinkKind(text: string): "video" | "playlist" | "mix" {
-  const list = new URL(text.trim()).searchParams.get("list");
-  if (!list) return "video";
+export function youtubeLinkKind(text: string): "video" | "playlist" | "mix" | "channel" {
+  const url = new URL(text.trim());
+  const list = url.searchParams.get("list");
+  if (!list) {
+    const channel = !/youtu\.be$/i.test(url.hostname) && /^\/(@[^/]+|(channel|c|user)\/[^/]+)/.test(url.pathname);
+    return channel ? "channel" : "video";
+  }
   return list.startsWith("RD") && !list.startsWith("RDCLAK5uy_") ? "mix" : "playlist";
 }
 
@@ -57,6 +61,31 @@ export function visibleName(name: string | undefined): string | undefined {
   return shown || undefined;
 }
 
+/** What Enter will do with a pasted channel, with its name and size once they're known. */
+export function describeChannel(text: string, playlist: string, name?: string, count?: number): string {
+  const tab = /\/(videos|streams|shorts)\/?$/.exec(new URL(text.trim()).pathname)?.[1];
+  const what = tab === "shorts" ? "Short" : tab === "streams" ? "live stream" : "video";
+  const from = name ? `“${name}”` : "the channel";
+  const which = count === undefined ? `every ${what} from ${from}` : count === 1 ? `the 1 ${what} from ${from}` : `all ${count} ${what}s from ${from}`;
+  return `Enter downloads ${which} into the ${playlist} playlist, without playing them. Ones you already have are skipped${tab ? "" : ", and Shorts are left out"}.`;
+}
+
+function describeChannelImport(job: YouTubeImportJob, channel: YouTubeChannelProgress, playlist: string): string {
+  const from = visibleName(channel.name) ?? "the channel";
+  const reached = channel.saved + channel.already + channel.failed;
+  const failures = channel.failed === 0 ? "" : ` ${channel.failed} failed${channel.lastError ? `, the last with: ${channel.lastError.replace(/\.$/, "")}` : ""}.`;
+  if (job.status === "running") {
+    const position = `${Math.min(reached + 1, channel.total)} of ${channel.total}`;
+    if (job.stopping) return `${from}: stopping after this video (${position})…`;
+    const current = visibleName(job.tracks[0]?.title);
+    return `${from}: getting ${current ? `“${current}”` : "a video"} (${position})…${channel.failed ? ` ${channel.failed} failed.` : ""}`;
+  }
+  const saved = `${channel.saved} new ${channel.saved === 1 ? "video" : "videos"} from ${from} in the ${playlist} playlist.`;
+  const already = channel.already ? ` ${channel.already} ${channel.already === 1 ? "was" : "were"} there already.` : "";
+  const stopped = job.status === "stopped" ? `Stopped at ${reached} of ${channel.total}. Paste the channel again to go on. ` : "";
+  return `${stopped}${saved}${already}${failures}`;
+}
+
 /** What Enter will do with a pasted link. */
 export function describeLink(text: string, options: { play: boolean; playlist: string; mixSongs: number }): string {
   const kind = youtubeLinkKind(text);
@@ -70,6 +99,7 @@ export function describeImport(job: YouTubeImportJob, playlist: string): string 
   const total = job.tracks.length;
   if (job.status === "resolving") return "Looking up the YouTube link…";
   const note = job.note ? ` ${job.note}` : "";
+  if (job.channel && job.status !== "failed") return describeChannelImport(job, job.channel, playlist) + (job.status === "running" ? "" : note);
   if (job.status === "failed") return `Couldn't get it from YouTube: ${job.error ?? "something went wrong"}`;
   if (job.status === "running") {
     const current = job.tracks.find((track) => track.status === "downloading" || track.status === "finding");

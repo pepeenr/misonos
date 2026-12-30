@@ -194,6 +194,10 @@ export const bridgeApi = {
   unpairYouTube: () => request<YouTubeImportStatus>("/api/youtube/unpair", { method: "POST", body: "{}" }),
   importYouTube: (body: { url: string; groupId?: string; mode?: PlaybackMode; artist?: string; title?: string }) =>
     request<YouTubeImportJob>("/api/youtube/import", { method: "POST", body: JSON.stringify(body) }),
+  youtubeImports: () => request<YouTubeImportJob[]>("/api/youtube/imports"),
+  // Ends a channel's download after the video it's on.
+  stopYouTubeImport: (id: string) =>
+    request<YouTubeImportJob>("/api/youtube/stop", { method: "POST", body: JSON.stringify({ id }) }),
   youtubePreview: (url: string) => request<YouTubeLinkPreview>(`/api/youtube/preview?url=${encodeURIComponent(url)}`),
   // Streams the link's video on the room through the YouTube Music source, saving nothing.
   playYouTube: (body: { url: string; groupId: string; mode?: PlaybackMode }) =>
