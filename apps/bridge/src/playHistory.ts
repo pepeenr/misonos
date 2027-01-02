@@ -18,6 +18,14 @@ export interface PlayHistoryGroup {
   rooms: string;
 }
 
+/**
+ * The rooms of a play in one fixed order, by name. Plays saved before the bridge sorted a
+ * group's rooms have them in the order of the speaker that answered: "Office + Living Room".
+ */
+export function orderedRooms(rooms: string): string {
+  return rooms.split(" + ").sort((a, b) => a.localeCompare(b)).join(" + ");
+}
+
 export interface PlayHistoryOptions {
   /** The group's coordinator and room names, if the group is known. */
   groupOf: (groupId: string) => Promise<PlayHistoryGroup | undefined>;

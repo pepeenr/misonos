@@ -1,6 +1,6 @@
 import type { NowPlaying, PlayHistoryChange, PlayHistoryEntry } from "@misonos/sonos-protocol";
 import { beforeEach, describe, expect, it } from "vitest";
-import { PlayHistoryRecorder, SAME_PLAY_MS, SKIP_MS, type PlayHistoryGroup } from "../src/playHistory.js";
+import { orderedRooms, PlayHistoryRecorder, SAME_PLAY_MS, SKIP_MS, type PlayHistoryGroup } from "../src/playHistory.js";
 
 // Navidrome tracks are "navidrome/<id>" here; anything else isn't a MiSonos source.
 const refOf = (uri: string | undefined) => {
@@ -140,6 +140,14 @@ describe("the play history", () => {
     recorder.forget(1);
     await at(1, playing("g1", "One"));
     expect(rows.map((row) => row.title)).toEqual(["One"]);
+  });
+
+  it("names the rooms of an older play in the same order as a new one", () => {
+    expect(orderedRooms("Office + Living Room")).toBe("Living Room + Office");
+    expect(orderedRooms("Living Room + Office")).toBe("Living Room + Office");
+    expect(orderedRooms("Office + Den + Living Room")).toBe("Den + Living Room + Office");
+    expect(orderedRooms("Den")).toBe("Den");
+    expect(orderedRooms("")).toBe("");
   });
 
   it("never throws when the store fails", async () => {

@@ -18,6 +18,17 @@ describe("bridge parsing", () => {
     expect(topology.zones.map((zone) => zone.ipAddress)).toEqual(["10.0.0.2", "10.0.0.3"]);
   });
 
+  it("lists a group's rooms by name, whichever order the speakers give", () => {
+    const member = (uuid: string, name: string) => `<ZoneGroupMember UUID="${uuid}" Location="http://10.0.0.2:1400/xml/zone_player.xml" ZoneName="${name}"/>`;
+    const living = member("RINCON_L", "Living Room");
+    const office = member("RINCON_O", "Office");
+    for (const members of [living + office, office + living]) {
+      const [group] = parseZoneGroupState(`<ZoneGroups><ZoneGroup Coordinator="RINCON_O" ID="RINCON_O:1">${members}</ZoneGroup></ZoneGroups>`).groups;
+      expect(group.zones.map((zone) => zone.name)).toEqual(["Living Room", "Office"]);
+      expect(group.coordinatorName).toBe("Office");
+    }
+  });
+
   it("parses the SWGen software generation when present (drives S2 proxy routing)", () => {
     const state = `<ZoneGroups><ZoneGroup Coordinator="RINCON_A" ID="RINCON_A:1"><ZoneGroupMember UUID="RINCON_A" Location="http://10.0.0.2:1400/xml/zone_player.xml" ZoneName="Den" SWGen="2"/><ZoneGroupMember UUID="RINCON_B" Location="http://10.0.0.3:1400/xml/zone_player.xml" ZoneName="Legacy" SWGen="1"/><ZoneGroupMember UUID="RINCON_C" Location="http://10.0.0.4:1400/xml/zone_player.xml" ZoneName="Unknown"/></ZoneGroup></ZoneGroups>`;
     const topology = parseZoneGroupState(state);
