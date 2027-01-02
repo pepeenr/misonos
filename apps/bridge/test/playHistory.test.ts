@@ -150,6 +150,11 @@ describe("the play history", () => {
     expect(orderedRooms("")).toBe("");
   });
 
+  it("keeps where a song came from when it can't be played again from here", async () => {
+    await at(0, { ...playing("g1", "One"), uri: "x-sonos-vli:RINCON_A:1,airplay:0123", source: "airplay" });
+    expect(rows[0]).toMatchObject({ sourceId: "airplay", trackId: null });
+  });
+
   it("never throws when the store fails", async () => {
     recorder = new PlayHistoryRecorder({
       groupOf: async () => undefined,

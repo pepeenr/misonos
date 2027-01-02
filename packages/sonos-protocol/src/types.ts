@@ -108,6 +108,11 @@ export interface NowPlaying {
   // The song's own URI from its metadata, when the transport's `uri` isn't it: Spotify
   // Connect plays a session (x-sonos-vli:…,spotify:…) and names the song only here.
   songUri?: string;
+  /**
+   * Where the music comes from: a MiSonos source's id ("spotify", "navidrome"), also when
+   * another app started it, or "airplay", "tv" or "line-in". Unset when it's none of these.
+   */
+  source?: string;
   repeat?: RepeatMode;
   shuffle?: boolean;
   crossfade?: boolean;
@@ -364,8 +369,8 @@ export interface RecentlyPlayedItem {
 
 // One song (or station) as it started playing in a room, for the main screen's History.
 // Every play is a row, from any app, not only MiSonos: a song that comes back later is
-// listed again. `sourceId`/`trackId` are set when it came from a MiSonos source, so it
-// can be played again from here.
+// listed again. `sourceId` is where it came from (NowPlaying.source); `trackId` is set too
+// when that's a MiSonos source, so it can be played again from here.
 export interface PlayHistoryEntry {
   id: number;
   playedAt: string; // ISO-8601

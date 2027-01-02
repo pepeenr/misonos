@@ -6,6 +6,7 @@ import { CollapsibleHeading } from "./CollapsibleHeading.js";
 import { useDialogs } from "./dialogs.js";
 import { applyChange, byDay } from "./history.js";
 import { songRadioMessage } from "./songRadio.js";
+import { SourceBadge } from "./SourceBadge.js";
 
 interface HistoryPanelProps {
   /** The Sonos group to play on; unset when no room is picked. */
@@ -17,6 +18,8 @@ interface HistoryPanelProps {
   onPlayed: (nowPlaying: NowPlaying) => void;
   /** The latest song the bridge wrote, from the event stream. */
   change: PlayHistoryChange | null;
+  /** Uploaded source logos: source id → version. */
+  customIcons?: Record<string, string>;
 }
 
 // Rows shown at first, and added by each "Show more".
@@ -41,7 +44,7 @@ function Thumb({ src, live }: { src?: string | null; live?: boolean }) {
 
 // The main screen's list of the songs every room played, newest first, from any app.
 // Songs from a MiSonos source can be played again from here.
-export function HistoryPanel({ groupId, localMode, collapsed, onToggleCollapsed, onPlayed, change }: HistoryPanelProps) {
+export function HistoryPanel({ groupId, localMode, collapsed, onToggleCollapsed, onPlayed, change, customIcons }: HistoryPanelProps) {
   const dialogs = useDialogs();
   const [entries, setEntries] = useState<PlayHistoryEntry[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -214,7 +217,10 @@ export function HistoryPanel({ groupId, localMode, collapsed, onToggleCollapsed,
                               {subtitle ? <small>{subtitle}</small> : null}
                             </span>
                             <span className="history-when">
-                              <time dateTime={entry.playedAt}>{timeLabel(playedAt)}</time>
+                              <span className="history-time">
+                                {entry.sourceId ? <SourceBadge source={entry.sourceId} customIcons={customIcons} iconOnly /> : null}
+                                <time dateTime={entry.playedAt}>{timeLabel(playedAt)}</time>
+                              </span>
                               <small title={entry.rooms}>{entry.rooms}</small>
                             </span>
                           </div>

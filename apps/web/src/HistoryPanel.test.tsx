@@ -63,6 +63,14 @@ describe("the History card", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows which source a song came from, and nothing when it isn't known", async () => {
+    renderPanel();
+    const row = (title: string) => within(screen.getByText(title).closest("li") as HTMLElement);
+    await screen.findByText("Ripple");
+    expect(row("Ripple").getByRole("img", { name: "From Navidrome" })).toHaveAttribute("title", "Navidrome");
+    expect(row("Elsewhere").queryByRole("img", { name: /^From / })).toBeNull();
+  });
+
   function renderPanel(props: Partial<Parameters<typeof HistoryPanel>[0]> = {}) {
     const onPlayed = vi.fn();
     const view = render(

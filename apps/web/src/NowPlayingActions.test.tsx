@@ -46,6 +46,21 @@ describe("the controls under the song", () => {
 
   const nowPlaying: NowPlaying = { groupId: "g1", state: "PLAYING", title: "Song", uri: SONG_ON_PEPE, updatedAt: "" };
 
+  it("says where the song comes from", async () => {
+    const view = render(<NowPlayingActions groupId="g1" nowPlaying={{ ...nowPlaying, uri: "http://10.0.0.2:4317/api/stream/navidrome/t1/Song.mp3", source: "navidrome" }} onPlayed={() => {}} />);
+    expect(screen.getByText("Navidrome")).toBeTruthy();
+    // Played straight into the speakers, so there's no login or radio to offer.
+    view.rerender(<NowPlayingActions groupId="g1" nowPlaying={{ ...nowPlaying, uri: "x-sonos-htastream:RINCON_A:spdif", source: "tv" }} onPlayed={() => {}} />);
+    expect(screen.getByText("TV")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    // Spotify is named once, next to its login.
+    view.rerender(<NowPlayingActions groupId="g1" nowPlaying={{ ...nowPlaying, source: "spotify" }} onPlayed={() => {}} />);
+    await screen.findByRole("combobox", { name: "Spotify login" });
+    expect(screen.getAllByText("Spotify")).toHaveLength(1);
+    view.rerender(<NowPlayingActions groupId="g1" nowPlaying={{ ...nowPlaying, uri: "aac://station" }} onPlayed={() => {}} />);
+    expect(view.container.firstChild).toBeNull();
+  });
+
   it("switches the music to Mia's login", async () => {
     const onPlayed = vi.fn();
     render(<NowPlayingActions groupId="g1" nowPlaying={nowPlaying} onPlayed={onPlayed} />);

@@ -1958,6 +1958,22 @@ h2 {
   color: #aeb4ad;
 }
 
+/* Where a song comes from: the source's logo, and its name on the main card. */
+.source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: #aeb4ad;
+}
+
+.source-badge .service-icon {
+  flex-basis: 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+}
+
 .spotify-login select {
   border: 1px solid rgba(29, 185, 84, 0.45);
   border-radius: 8px;
@@ -2100,6 +2116,12 @@ h2 {
   color: #d7d2c4;
 }
 
+.history-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .history-when small {
   max-width: 100%;
   overflow: hidden;
@@ -2146,6 +2168,7 @@ h2 {
     font-size: 0.78rem;
     color: #8a8e88;
   }
+  .history-when .service-icon { flex-basis: 14px; width: 14px; height: 14px; border-radius: 3px; }
   .history-when small { font-size: inherit; }
   .history-when small::before { content: "· "; }
   .history-action-spacer,

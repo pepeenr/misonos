@@ -302,6 +302,7 @@ export class SonosService {
         playlistPosition: numericPosition(position.Track),
         uri: position.TrackURI,
         songUri: item?.uri && item.uri !== position.TrackURI ? item.uri : undefined,
+        source: this.refFromNowPlaying({ uri: position.TrackURI, songUri: item?.uri })?.sourceId ?? outsideSource(position.TrackURI),
         repeat,
         shuffle,
         crossfade: crossfade.CrossfadeMode === "1",
@@ -2051,6 +2052,17 @@ function parseSmapiUri(uri: string | undefined): { sourceId: string; trackId: st
   // track id itself never contains an unencoded dot.
   const trackId = decodeURIComponent(match[1].replace(/\.[A-Za-z0-9]{2,5}$/, ""));
   return { sourceId: entry[0], trackId };
+}
+
+// Where music comes from when its URI names no track of a MiSonos source: what the Spotify
+// app or Spotify's own radio plays, or something that plays straight into the speakers.
+export function outsideSource(uri: string | undefined): string | undefined {
+  if (!uri) return undefined;
+  if (isSonosSpotifyUri(uri) || /^x-sonos-vli:[^,]*,spotify:/i.test(uri)) return SPOTIFY_SOURCE_ID;
+  if (/^x-sonos-vli:[^,]*,airplay:/i.test(uri)) return "airplay";
+  if (/^x-sonos-htastream:/i.test(uri)) return "tv";
+  if (/^x-rincon-stream:/i.test(uri)) return "line-in";
+  return undefined;
 }
 
 function usableDuration(duration: string | undefined): string | undefined {
