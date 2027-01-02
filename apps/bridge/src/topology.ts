@@ -80,7 +80,9 @@ export function parseZoneGroupState(xml: string): { zones: SonosZone[]; groups: 
         id: groupId,
         coordinatorId: coordinator.uuid,
         coordinatorName: coordinator.name,
-        zones: groupZones
+        // Each speaker lists a group's members in its own order, so the same rooms would
+        // read "Living Room + Office" or "Office + Living Room" by which one answered.
+        zones: [...groupZones].sort((a, b) => a.name.localeCompare(b.name) || a.uuid.localeCompare(b.uuid))
       });
     }
   }

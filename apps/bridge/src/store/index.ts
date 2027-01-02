@@ -4,6 +4,7 @@ import SqliteDatabase from "better-sqlite3";
 import { Kysely, SqliteDialect } from "kysely";
 import { Migrator } from "kysely/migration";
 import type { EqPreset, Favorite, Playlist, PlaylistItem, PlayHistoryEntry, Preference, RecentlyPlayedItem, RecentlyViewedItem, RecentQueue, SourceItemKind } from "@misonos/sonos-protocol";
+import { orderedRooms } from "../playHistory.js";
 import { migrationProvider } from "./migrations.js";
 import type { Database } from "./schema.js";
 
@@ -670,7 +671,7 @@ function toPlayHistory(row: {
     id: row.id,
     playedAt: row.played_at,
     groupId: row.group_id,
-    rooms: row.rooms,
+    rooms: orderedRooms(row.rooms),
     title: row.title,
     artist: row.artist,
     album: row.album,
