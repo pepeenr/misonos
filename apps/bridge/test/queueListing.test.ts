@@ -1,7 +1,7 @@
 import type { SonosGroup, SonosZone } from "@misonos/sonos-protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
-import { SonosService } from "../src/sonosService.js";
+import { outsideSource, SonosService } from "../src/sonosService.js";
 
 const { callSoap, discoverSsdp } = vi.hoisted(() => ({ callSoap: vi.fn(), discoverSsdp: vi.fn() }));
 vi.mock("../src/ssdp.js", () => ({ discoverSsdp }));
@@ -76,6 +76,31 @@ describe("the queue", () => {
     expect(items).toHaveLength(150);
     expect(items[149]).toMatchObject({ sourceId: "navidrome", trackId: "t150" });
     expect(skipped).toBe(0);
+  });
+});
+
+describe("where the playing song comes from", () => {
+  const playing = async (uri: string, songUri = uri) => {
+    callSoap.mockReset();
+    callSoap.mockImplementation(async (_ip: string, _service: string, action: string) => action === "GetPositionInfo"
+      ? { Track: "1", TrackURI: uri, TrackMetaData: `<DIDL-Lite><item id="-1"><dc:title>Song</dc:title><res>${songUri}</res></item></DIDL-Lite>` }
+      : {});
+    return (await service().nowPlaying(GROUP.id)).source;
+  };
+
+  it("names the MiSonos source, whichever app started the song", async () => {
+    expect(await playing("http://10.0.0.2:4317/api/stream/navidrome/t1/Song.mp3")).toBe("navidrome");
+    expect(await playing("x-sonos-spotify:spotify%3atrack%3aabc?sid=9&amp;flags=8232&amp;sn=7")).toBe("spotify");
+    expect(await playing("x-sonos-vli:RINCON_A:2,spotify:0123abcd", "x-sonos-spotify:spotify:track:abc?sid=9&amp;flags=0&amp;sn=7")).toBe("spotify");
+  });
+
+  it("names what plays straight into the speakers, and nothing it can't tell", () => {
+    expect(outsideSource("x-sonos-vli:RINCON_A:2,spotify:0123abcd")).toBe("spotify");
+    expect(outsideSource("x-sonos-vli:RINCON_A:1,airplay:0123abcd")).toBe("airplay");
+    expect(outsideSource("x-sonos-htastream:RINCON_A:spdif")).toBe("tv");
+    expect(outsideSource("x-rincon-stream:RINCON_A")).toBe("line-in");
+    expect(outsideSource("x-rincon-mp3radio://station")).toBeUndefined();
+    expect(outsideSource(undefined)).toBeUndefined();
   });
 });
 

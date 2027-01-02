@@ -103,7 +103,7 @@ export class PlayHistoryRecorder {
       artist: nowPlaying.artist?.trim() || null,
       album: nowPlaying.album?.trim() || null,
       albumArtUri: nowPlaying.albumArtUri || null,
-      sourceId: ref?.sourceId ?? null,
+      sourceId: ref?.sourceId ?? nowPlaying.source ?? null,
       trackId: ref?.trackId ?? null,
       isLive: nowPlaying.isLive || isRadioUri(nowPlaying.uri)
     });

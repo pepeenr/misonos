@@ -3,19 +3,22 @@ import { Radio, RadioTower } from "lucide-react";
 import type { NowPlaying, SonosSpotifyAccount } from "@misonos/sonos-protocol";
 import { bridgeApi } from "./api.js";
 import { canStartSongRadio, songRadioMessage } from "./songRadio.js";
+import { SourceBadge } from "./SourceBadge.js";
 import { accountKey, isSpotifySongUri, loginChoices, loginLabel, spotifyLoginOfUri } from "./spotifyLogins.js";
 
 interface NowPlayingActionsProps {
   groupId: string;
   nowPlaying: NowPlaying;
+  /** Uploaded source logos: source id → version. */
+  customIcons?: Record<string, string>;
   /** The bridge changed what plays (another login, or a radio): show it and reload the queue. */
   onPlayed: (nowPlaying: NowPlaying) => void;
 }
 
-// Under the song on the main screen: a radio of songs like it, and while Spotify plays,
+// Under the song on the main screen: where it comes from, a radio of songs like it, and while Spotify plays,
 // which of the household's Spotify logins it plays on (Mia's, Pepe's), switchable, and
 // Spotify's own radio for the song's artist.
-export function NowPlayingActions({ groupId, nowPlaying, onPlayed }: NowPlayingActionsProps) {
+export function NowPlayingActions({ groupId, nowPlaying, customIcons, onPlayed }: NowPlayingActionsProps) {
   const current = spotifyLoginOfUri(nowPlaying.uri);
   const [accounts, setAccounts] = useState<SonosSpotifyAccount[] | null>(null);
   const [busy, setBusy] = useState<"login" | "artist-radio" | "song-radio" | null>(null);
@@ -38,7 +41,10 @@ export function NowPlayingActions({ groupId, nowPlaying, onPlayed }: NowPlayingA
   }, [status]);
 
   const songRadio = canStartSongRadio(nowPlaying);
-  if (!current && !songRadio && !status) return null;
+  // A Spotify song says so by its URI too, whoever started it.
+  const source = nowPlaying.source ?? (current ? "spotify" : undefined);
+  if (!source && !songRadio && !status) return null;
+  const badge = source ? <SourceBadge source={source} customIcons={customIcons} /> : null;
   const choices = current && accounts ? loginChoices(accounts, current) : [];
 
   const switchLogin = async (key: string) => {
@@ -97,7 +103,7 @@ export function NowPlayingActions({ groupId, nowPlaying, onPlayed }: NowPlayingA
       <div className="now-playing-actions-row">
         {current && choices.length > 1 ? (
           <label className="spotify-login" title="Which Spotify account plays the music. New Spotify songs play on it too.">
-            <span>Spotify</span>
+            {badge}
             <select
               aria-label="Spotify login"
               value={accountKey(current)}
@@ -119,8 +125,8 @@ export function NowPlayingActions({ groupId, nowPlaying, onPlayed }: NowPlayingA
             </select>
           </label>
         ) : choices.length === 1 ? (
-          <span className="spotify-login">Spotify · {loginLabel(choices[0])}</span>
-        ) : null}
+          <span className="spotify-login">{badge} · {loginLabel(choices[0])}</span>
+        ) : badge}
         {songRadio ? (
           <button
             type="button"

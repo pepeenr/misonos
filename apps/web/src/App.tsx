@@ -17,6 +17,7 @@ import { useDialogs } from "./dialogs.js";
 import { useFavorites, type FavoriteInput } from "./favorites.js";
 import { VuMeter } from "./VuMeter.js";
 import { useLocalPlayer, type LocalTrack } from "./localPlayer.js";
+import { SourceBadge } from "./SourceBadge.js";
 import { ServiceIcon, SourcePicker, SourceTabs, type SourceVariant } from "./SourcePicker.js";
 import { useSpotifyProfiles } from "./spotifyProfiles.js";
 import { SpotifySettings } from "./SpotifySettings.js";
@@ -1293,7 +1294,9 @@ export function App() {
             <h2>{effectiveNowPlaying?.title ?? "Nothing selected"}</h2>
             <p>{[effectiveNowPlaying?.artist, effectiveNowPlaying?.album].filter(Boolean).join(" - ")}</p>
             {!localMode && selectedGroup && nowPlaying ? (
-              <NowPlayingActions groupId={selectedGroup.id} nowPlaying={nowPlaying} onPlayed={onPlaylistPlayed} />
+              <NowPlayingActions groupId={selectedGroup.id} nowPlaying={nowPlaying} customIcons={customIcons} onPlayed={onPlaylistPlayed} />
+            ) : localMode && activeQueueItem?.sourceId ? (
+              <div className="now-playing-actions"><SourceBadge source={activeQueueItem.sourceId} customIcons={customIcons} /></div>
             ) : null}
             {/* Live streams (e.g. TuneIn radio) report no duration and can't be
                 seeked, so the scrub bar would be meaningless — hide it entirely. */}
@@ -1564,6 +1567,7 @@ export function App() {
           onToggleCollapsed={toggleHistoryCollapsed}
           onPlayed={onPlaylistPlayed}
           change={historyChange}
+          customIcons={customIcons}
         />
       </section>
       ) : null}
